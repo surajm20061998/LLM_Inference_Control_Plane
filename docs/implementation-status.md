@@ -12,17 +12,35 @@ The original audit baseline is `69c8e35`. Work resumed on 2026-09-06 after usage
 | PR-05 stream telemetry | Usage-aware tokens, chunk/inter-chunk telemetry and bounded SSE parsing implemented | Live dashboard capture |
 | PR-06 monitoring resync | Periodic discovery and owned-resource repair implemented; guarded suite 09 and its dedicated CI job are authored and linted | First live late-install/drift CI run |
 | PR-07 exposure and customer evidence | Display-only observed request share, a genuine local request capture, grounded README diagrams and Mermaid CI gate implemented | Prometheus dashboard captures and full live R1 Chainsaw evidence |
+| PR-09 request-level canary weighting | Gateway API v1 routing, fixed candidate capacity, acknowledged traffic shifts and persisted capacity handoffs. Live Kind passed the 25/50/75 ladder, streamed abort, scoped 5xx rollback, and promotion through a manager restart | Cross-namespace listener policy, quota exhaustion, and recovery from other handoff stages |
 | PR-10 PVC model delivery | Prepopulated read-only files and directories render through the shared delivery code. Real llama.cpp served from a filesystem PVC on single-node Kind | Multi-node shared-storage and rollout acceptance |
 | PR-12 pod placement and runtime | Placement and scratch volumes are revisioned. Upgraded llama.cpp served on the selected node with scratch mounts in Kind. CI passed for `2833827` | Real NVIDIA scheduling and image runtime acceptance |
 | PR-13a per-revision engine rendering | Primary and candidate each resolve their own profile from saved workload data. Mixed-engine abort after reconciler restart passes envtest with a test profile | Actual vLLM and SGLang profiles and GPU acceptance |
 | PR-13b–c GPU engine candidates | Unregistered vLLM and SGLang adapters render the pinned images through the controller pod builder. Both have an executable runtime probe | Run the probe on trusted GPU hardware, then complete API registration and rollout acceptance |
 | Other PR-08–16 work | Planned | The later release gates in the plan still apply |
 
-Implementation is not a release claim. A fakeengine test does not establish real-engine,
-GPU, Gateway, or shared-storage support. Exact verification commands and outcomes will
-be recorded here as they finish. Installer-owned dashboard ConfigMaps remain managed by
-Kustomize; per-ModelDeployment reconciliation repairs its owned ServiceMonitor and
-PrometheusRule only.
+Release evidence applies to the tested combinations. The deterministic fixture with
+a real Gateway verifies routing, streaming and controller behavior. Accelerator
+and shared-storage support have their own acceptance runs. Kustomize manages the
+installer-owned dashboard ConfigMaps. Per-ModelDeployment reconciliation repairs
+the resources that the ModelDeployment owns.
+
+## 2026-12-04 Gateway canary evidence
+
+The isolated Kind run measured 64, 128, and 192 candidate requests in samples of 256
+at the 25%, 50%, and 75% rungs. HTTP/1.1 and HTTP/2 each reused one connection per
+sample. Three stable pods and the same candidate pod stayed in service throughout
+the ladder. After the manual abort and the separate injected-5xx rollback, recovery
+samples contained zero candidate requests and the stable revision returned to four
+replicas. All six streams active during the manual abort finished.
+
+In the promotion test, the manager restarted after the Gateway acknowledged a 50%
+capacity transfer. A new manager Pod running the same image resumed the handoff and
+settled the candidate revision on four ready primary pods. All 384 model-list probes
+succeeded, and the 189 capacity samples peaked at five pods. The controller checks
+live Pod occupancy before allocating surge so a terminating pod still uses its slot.
+
+[Reproduction commands](gateway-routing.md) · [Captured metrics and versions](gateway-routing-evidence.json)
 
 ## 2026-12-03 multi-engine foundation
 

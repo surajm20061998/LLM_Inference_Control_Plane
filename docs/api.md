@@ -247,6 +247,33 @@ _Appears in:_
 | `output-chunk-rate` | MetricOutputChunkRate counts observable content-bearing SSE events per<br />second. A chunk can contain multiple tokenizer tokens.<br /> |
 
 
+#### CanaryGatewayStatus
+
+
+
+CanaryGatewayStatus records the reconciliation state of a GatewayAPI rollout.
+
+
+
+_Appears in:_
+- [CanaryStatus](#canarystatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `stage` _string_ | Stage is the current handoff stage. It is empty during regular analysis<br />and steady serving. |  | Optional: \{\} <br /> |
+| `config` _[GatewayAPIRoutingSpec](#gatewayapiroutingspec)_ | Config preserves the active route attachment across spec edits and<br />controller restarts while a handoff is in progress. |  | Optional: \{\} <br /> |
+| `weight` _integer_ | Weight is the requested HTTPRoute weight for the candidate. |  |  |
+| `routeReady` _boolean_ | RouteReady means the intended Gateway has accepted and resolved the<br />desired route generation and its listener is programmed. |  |  |
+| `routeUID` _string_ | RouteUID identifies the HTTPRoute being observed. |  | Optional: \{\} <br /> |
+| `routeGeneration` _integer_ | RouteGeneration identifies the HTTPRoute generation being observed. |  | Optional: \{\} <br /> |
+| `totalReplicas` _integer_ | TotalReplicas is the steady replica target. This value is fixed during<br />a handoff. |  |  |
+| `primaryReplicas` _integer_ | PrimaryReplicas is the desired primary capacity. |  |  |
+| `canaryReplicas` _integer_ | CanaryReplicas is the desired candidate capacity. |  |  |
+| `primaryReadyReplicas` _integer_ | PrimaryReadyReplicas is the observed ready primary capacity. The<br />candidate's ready capacity is reported in status.canary.readyReplicas. |  |  |
+| `surgeReplicas` _integer_ | SurgeReplicas is the desired capacity in excess of the steady target. |  |  |
+| `drainUntil` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | DrainUntil is the earliest cleanup time after the Gateway stops sending<br />new requests to a backend. |  | Optional: \{\} <br /> |
+
+
 #### CanaryReadinessTarget
 
 
@@ -267,15 +294,16 @@ _Appears in:_
 | `canaryReplicas` _integer_ | CanaryReplicas is the complete candidate capacity required to be ready. |  |  |
 | `generation` _integer_ | Generation is the candidate Deployment generation being observed. |  |  |
 | `deploymentUID` _string_ | DeploymentUID distinguishes a deleted and recreated Deployment. |  |  |
+| `routeGeneration` _integer_ | RouteGeneration binds GatewayAPI evidence to the acknowledged HTTPRoute<br />generation for this rung. |  | Optional: \{\} <br /> |
+| `routeUID` _string_ | RouteUID distinguishes a deleted and recreated HTTPRoute. |  | Optional: \{\} <br /> |
 
 
 #### CanaryScaleSpec
 
 
 
-CanaryScaleSpec configures candidate capacity. Replica routing supports only
-an omitted value or matchTrafficWeight=true. Fixed capacity requires a future
-routing mode that weights requests independently of pod counts.
+CanaryScaleSpec configures candidate capacity. Replica routing requires
+proportional capacity. GatewayAPI routing supports a fixed count.
 
 Exactly one member may be set.
 
@@ -286,8 +314,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `replicas` _integer_ | Replicas pins the canary to a fixed number of pods for the whole<br />rollout, regardless of its traffic weight. |  | Minimum: 1 <br />Optional: \{\} <br /> |
-| `matchTrafficWeight` _boolean_ | MatchTrafficWeight sizes the canary in proportion to its weight. This is<br />the default behaviour. |  | Optional: \{\} <br /> |
+| `replicas` _integer_ | Replicas pins the canary to a fixed number of pods at each analysis rung,<br />regardless of its traffic weight. The combined fleet must have room for<br />these pods and at least one primary pod. |  | Minimum: 1 <br />Optional: \{\} <br /> |
+| `matchTrafficWeight` _boolean_ | MatchTrafficWeight sizes the canary in proportion to its weight. This is<br />the default behavior. In GatewayAPI mode, false pins the canary to one<br />pod. |  | Optional: \{\} <br /> |
 
 
 #### CanarySpec
@@ -315,7 +343,7 @@ _Appears in:_
 | `maxWeight` _integer_ | MaxWeight is the traffic share at which the canary is promoted rather<br />than stepped further. Ignored when StepWeights is set.<br />It is deliberately below 100 by default. Once a canary is carrying half<br />the traffic and every check has passed, additional steps buy very little<br />information and cost real time; promotion at that point is a decision,<br />not a gamble. | 50 | Maximum: 100 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `analysis` _[AnalysisSpec](#analysisspec)_ | Analysis configures the metric checks that gate each step. |  | Optional: \{\} <br /> |
 | `trafficRouting` _[TrafficRoutingSpec](#trafficroutingspec)_ | TrafficRouting selects how traffic is divided between the variants. |  | Optional: \{\} <br /> |
-| `scale` _[CanaryScaleSpec](#canaryscalespec)_ | Scale is reserved for routing that can weight traffic independently of<br />capacity. Replica mode rejects replicas and matchTrafficWeight=false:<br />every rung must size the candidate proportionally to its requested weight. |  | Optional: \{\} <br /> |
+| `scale` _[CanaryScaleSpec](#canaryscalespec)_ | Scale configures candidate capacity. GatewayAPI mode can keep capacity<br />fixed across rungs. Replica mode requires proportional capacity. |  | Optional: \{\} <br /> |
 | `requireApproval` _boolean_ | RequireApproval pauses before the final promotion until an operator sets<br />the llmcp.io/promote annotation to "true".<br />The gate is on PROMOTION, not on each step. A human asked to approve<br />every 20% increment stops reading and starts clicking, which is worse<br />than no gate at all; asked once, at the point of no return, they actually<br />look. | false | Optional: \{\} <br /> |
 
 
@@ -336,7 +364,7 @@ _Appears in:_
 | `stableRevision` _string_ | StableRevision is what a rollback would revert to. |  | Optional: \{\} <br /> |
 | `failedRevision` _string_ | FailedRevision is the revision the most recent rollback rejected.<br />Without it the controller would immediately re-canary the same revision<br />it just rolled back from: the spec still names it, so the target and the<br />stable revision still differ, and the state machine would dutifully start<br />again — producing an infinite loop of identical failing rollouts, each<br />one costing a full analysis window and a Deployment churn.<br />Recording the rejection makes a rollback STICK until a human changes the<br />spec, which is exactly the semantics people expect from one. |  | Optional: \{\} <br /> |
 | `desiredWeight` _integer_ | DesiredWeight is the traffic share the current step asked for. |  | Optional: \{\} <br /> |
-| `currentWeight` _integer_ | CurrentWeight is the configured replica share after quantisation.<br />Reported separately from DesiredWeight because replica-based splitting<br />cannot configure 20% with 3 pods: the nearest share is 33%. This field is<br />derived from desired replica counts, not measured request distribution;<br />connection reuse can make observed traffic differ from the pod ratio. |  | Optional: \{\} <br /> |
+| `currentWeight` _integer_ | CurrentWeight is the configured canary share. In GatewayAPI mode it is<br />the weight last acknowledged by the Gateway. In Replica mode it is the<br />quantized share of desired replicas.<br />Reported separately from DesiredWeight because replica-based splitting<br />cannot configure 20% with 3 pods: the nearest share is 33%. ObservedWeight<br />reports measured request distribution when evidence is available. |  | Optional: \{\} <br /> |
 | `observedWeight` _integer_ | ObservedWeight is the rounded percentage of inference requests started at<br />canary shims over ObservationWindow. It is absent when evidence is missing,<br />stale or below the traffic floor. It never drives rollout decisions. |  | Maximum: 100 <br />Minimum: 0 <br />Optional: \{\} <br /> |
 | `observedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | ObservedAt is the shared Prometheus evaluation timestamp of the last<br />observation attempt, including attempts that yielded an unknown weight. |  | Optional: \{\} <br /> |
 | `observationWindow` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | ObservationWindow is the lookback used for the request-start rates. |  | Optional: \{\} <br /> |
@@ -355,6 +383,7 @@ _Appears in:_
 | `readyReplicas` _integer_ | ReadyReplicas is the observed ready candidate count, distinct from the<br />desired count in ReadinessTarget. Old-generation pods do not satisfy the gate. |  | Optional: \{\} <br /> |
 | `availableReplicas` _integer_ | AvailableReplicas is the observed available candidate count. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message is a human-readable summary of the current state. |  | Optional: \{\} <br /> |
+| `gateway` _[CanaryGatewayStatus](#canarygatewaystatus)_ | Gateway records route acknowledgement, capacity, and any in-flight<br />promotion or rollback handoff. |  | Optional: \{\} <br /> |
 
 
 #### EngineSpec
@@ -401,6 +430,43 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `llamacpp` | EngineLlamaCPP runs llama.cpp's llama-server.<br /> |
+
+
+#### GatewayAPIRoutingSpec
+
+
+
+GatewayAPIRoutingSpec selects the Gateway that receives the managed HTTPRoute.
+
+
+
+_Appears in:_
+- [CanaryGatewayStatus](#canarygatewaystatus)
+- [TrafficRoutingSpec](#trafficroutingspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `gatewayRef` _[GatewayReference](#gatewayreference)_ | GatewayRef identifies the platform-managed Gateway. |  |  |
+| `sectionName` _string_ | SectionName selects a Gateway listener by name. When omitted, the route<br />can attach to any compatible listener that allows it. |  | MaxLength: 253 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br />Optional: \{\} <br /> |
+| `hostnames` _string array_ | Hostnames match the HTTP Host header. When omitted, the chosen listener<br />controls the hostnames. Use a dedicated listener or hostname per route. |  | MaxItems: 16 <br />items:MaxLength: 253 <br />items:Pattern: `^(\*\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br />Optional: \{\} <br /> |
+| `handoffSurgeReplicas` _integer_ | HandoffSurgeReplicas limits the additional pods allowed during the<br />promotion or rollback handoff. Zero requires all handoff steps to fit<br />within steady capacity. | 1 | Maximum: 100 <br />Minimum: 0 <br />Optional: \{\} <br /> |
+
+
+#### GatewayReference
+
+
+
+GatewayReference identifies a Gateway in the same or an allowed namespace.
+
+
+
+_Appears in:_
+- [GatewayAPIRoutingSpec](#gatewayapiroutingspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the Gateway name. |  | MaxLength: 253 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br /> |
+| `namespace` _string_ | Namespace is the Gateway namespace. It defaults to the ModelDeployment<br />namespace. Cross-namespace attachment requires the Gateway listener to<br />permit routes from the ModelDeployment namespace. |  | MaxLength: 63 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
 
 
 #### HuggingFaceModelSource
@@ -921,7 +987,7 @@ _Underlying type:_ _string_
 TrafficRoutingMode selects the traffic-splitting mechanism.
 
 _Validation:_
-- Enum: [Replica]
+- Enum: [Replica GatewayAPI]
 
 _Appears in:_
 - [TrafficRoutingSpec](#trafficroutingspec)
@@ -929,6 +995,7 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `Replica` | TrafficRoutingReplica splits traffic by REPLICA COUNT: both variants sit<br />behind one Service, and the share each receives is approximately its<br />share of the ready pods.<br />The approximation is real. kube-proxy<br />load-balances per CONNECTION, not per request, so a client using HTTP<br />keep-alive — which every OpenAI SDK does by default — pins itself to one<br />pod for its whole session. At a requested 20% with 8 concurrent clients,<br />the realised split is some multiple of 1/8, stable and wrong for the<br />entire analysis window.<br />This project's feasibility spike measured the effect at a skew of 1.02<br />with keep-alive on and 1.09 with it off, which is well inside the noise —<br />so replica-based splitting stands, and the load generator disables<br />keep-alive as the documented mitigation. status.canary.currentWeight<br />reports the configured, quantized replica share; it is not a measurement<br />of request distribution.<br /> |
+| `GatewayAPI` | TrafficRoutingGatewayAPI splits HTTP requests through a managed HTTPRoute.<br />The Gateway itself is provided by the platform operator.<br /> |
 
 
 #### TrafficRoutingSpec
@@ -944,7 +1011,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `mode` _[TrafficRoutingMode](#trafficroutingmode)_ | Mode selects the splitting mechanism. | Replica | Enum: [Replica] <br />Optional: \{\} <br /> |
+| `mode` _[TrafficRoutingMode](#trafficroutingmode)_ | Mode selects the splitting mechanism. | Replica | Enum: [Replica GatewayAPI] <br />Optional: \{\} <br /> |
+| `gatewayAPI` _[GatewayAPIRoutingSpec](#gatewayapiroutingspec)_ | GatewayAPI configures the parent and hostnames of the managed HTTPRoute. |  | Optional: \{\} <br /> |
 
 
 

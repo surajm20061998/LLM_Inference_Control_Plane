@@ -153,6 +153,12 @@ func computeStatus(
 	setModelReady(md, &status, available, progressing, md.Generation)
 
 	status.Canary = canaryStatusFrom(obs.Rollout.Output, obs.Rollout.Round, prev.Canary)
+	if obs.Rollout.Gateway != nil {
+		if status.Canary == nil {
+			status.Canary = &inferencev1alpha1.CanaryStatus{}
+		}
+		status.Canary.Gateway = obs.Rollout.Gateway
+	}
 	if status.Canary != nil && md.Spec.Rollout.Canary != nil {
 		status.Canary.Steps = int32(len(md.Spec.Rollout.Canary.StepWeights))
 	}
@@ -180,7 +186,7 @@ func computeStatus(
 	// every reconcile, while the actual promotion decision was still pending.
 	// More importantly it keeps lastGoodRevision from ever advancing to a
 	// revision that has only run as a canary.
-	if available && !progressing && !stalled && !canaryActive && primaryRevision != "" {
+	if available && !progressing && !stalled && !canaryActive && !obs.Rollout.Active && primaryRevision != "" {
 		status.LastGoodRevision = primaryRevision
 	}
 
@@ -313,6 +319,15 @@ func setTrafficRoutingReady(
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = out.Reason
 		cond.Message = out.Message
+	case obs.Rollout.Gateway != nil:
+		gateway := obs.Rollout.Gateway
+		if gateway.RouteReady {
+			cond.Message = fmt.Sprintf("Gateway acknowledged %d%% canary weight", gateway.Weight)
+		} else {
+			cond.Status = metav1.ConditionFalse
+			cond.Reason = firstNonEmpty(obs.Rollout.GatewayReason, "AwaitingRouteAcknowledgement")
+			cond.Message = firstNonEmpty(obs.Rollout.GatewayMessage, "Waiting for Gateway route acknowledgement")
+		}
 	case status.Canary == nil || out.Canary == 0:
 		cond.Reason = inferencev1alpha1.ReasonCanaryNotRunning
 		cond.Message = "All traffic is served by the primary variant"
@@ -462,6 +477,13 @@ func setProgressing(
 	cond := metav1.Condition{
 		Type:               inferencev1alpha1.ConditionProgressing,
 		ObservedGeneration: generation,
+	}
+	if obs.Rollout.Gateway != nil && obs.Rollout.Gateway.Stage != "" {
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = inferencev1alpha1.ReasonRolloutInProgress
+		cond.Message = obs.Rollout.Output.Message
+		setCondition(status, cond)
+		return true, false
 	}
 
 	if obs.Deployment == nil {

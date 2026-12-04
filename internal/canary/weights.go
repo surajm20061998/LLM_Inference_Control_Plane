@@ -84,6 +84,20 @@ func Split(total, weight int32) (primary, canary int32) {
 	return total - canary, canary
 }
 
+// SplitGateway sizes an analysis rung independently of the Gateway request
+// weights. A fixed count must fit alongside a primary pod. A zero fixed
+// count uses proportional capacity, while still retaining a primary at the
+// final rung. The handoff controller owns any temporary surge.
+func SplitGateway(total, weight, fixedReplicas int32) (primary, canary int32) {
+	if total <= 1 || weight <= 0 || fixedReplicas < 0 || fixedReplicas >= total {
+		return max(total, 0), 0
+	}
+	if fixedReplicas > 0 {
+		return total - fixedReplicas, fixedReplicas
+	}
+	return Split(total, min(weight, 99))
+}
+
 // RealizedWeight is the configured replica share, rounded to the nearest whole
 // percent. It is not the observed request distribution.
 //

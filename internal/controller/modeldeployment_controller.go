@@ -29,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	appsv1ac "k8s.io/client-go/applyconfigurations/apps/v1"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/clock"
@@ -41,6 +42,7 @@ import (
 
 	inferencev1alpha1 "github.com/surajm20061998/LLM_Inference_Control_Plane/api/v1alpha1"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/analysis"
+	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/canary"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/discovery"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/engine"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/naming"
@@ -247,30 +249,11 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// description of the desired end state, not a list of operations, so the
 	// same code path applies a canary at 20%, a promotion, a rollback and a
 	// plain rolling update.
-	plan := r.planRollout(ctx, &md, rev, primaryDep, canaryDep)
-
-	desired, err := r.renderRollout(ctx, &md, resolvedSpec, rev, plan)
+	plan, early, err := r.reconcileServing(ctx, &md, resolvedSpec, rev, primaryDep, canaryDep)
+	if early != nil {
+		return *early, err
+	}
 	if err != nil {
-		// A build failure is a spec the controller cannot render. Retrying
-		// cannot fix it, so do not spin.
-		return r.failTerminally(ctx, &md, err)
-	}
-
-	if err := r.applyChildren(ctx, desired); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	if desired.CanaryDeployment == nil {
-		if err := r.deleteCanaryDeployment(ctx, &md); err != nil {
-			return ctrl.Result{}, err
-		}
-	}
-
-	r.emitRolloutEvents(&md, plan)
-
-	// Consume promote/abort now that they have been acted on, so an operator's
-	// earlier "yes" cannot silently approve the next release too.
-	if err := r.clearRolloutAnnotations(ctx, &md); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -297,15 +280,9 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
-	// Both deferred errors are reported only now that status is durable, so the
-	// retry that follows starts from an accurate picture rather than a stale
-	// one. Metrics first: it is the more common failure and the one whose
-	// message points at the likelier cause.
-	if metricsErr != nil {
-		return ctrl.Result{}, metricsErr
-	}
-	if scaleErr != nil {
-		return ctrl.Result{}, scaleErr
+	// Report deferred errors after status captures the actual failure.
+	if err := errors.Join(plan.GatewayError, metricsErr, scaleErr); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	log.V(1).Info("reconciled",
@@ -317,6 +294,68 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// Workload watches handle readiness changes. Timers handle rollout analysis,
 	// autoscaling, and optional monitoring discovery/drift; the earliest wins.
 	return ctrl.Result{RequeueAfter: soonest(soonest(plan.RequeueAfter, scaling.RequeueAfter), verdict.RequeueAfter)}, nil
+}
+
+// reconcileServing applies the plan for this pass or persists the next
+// handoff intent so a restarted controller can apply it safely.
+func (r *ModelDeploymentReconciler) reconcileServing(
+	ctx context.Context, md *inferencev1alpha1.ModelDeployment,
+	spec inferencev1alpha1.ModelDeploymentSpec, target string,
+	primary, candidate *appsv1.Deployment,
+) (rollout, *ctrl.Result, error) {
+	if requestedGateway(md) == nil && savedGateway(md) != nil && md.Status.Canary.Revision == "" {
+		done, err := r.removeGatewayRouting(ctx, md)
+		if err != nil || !done {
+			return rollout{}, &ctrl.Result{RequeueAfter: gatewayPoll}, err
+		}
+	}
+	plan, err := r.planServingRollout(ctx, md, target, primary, candidate)
+	if err != nil {
+		return rollout{}, nil, err
+	}
+	if plan.PersistGatewayIntent {
+		err := r.persistGatewayIntent(ctx, md, plan)
+		if errors.Is(err, errStalePlan) {
+			err = nil
+		}
+		return plan, &ctrl.Result{RequeueAfter: staleRequeue}, err
+	}
+
+	renderMD := md
+	if plan.Gateway != nil {
+		renderMD = gatewayOwner(md, plan.Gateway.Config)
+	}
+	desired, err := r.renderRollout(ctx, renderMD, spec, target, plan)
+	if err != nil {
+		// A build failure is terminal until the spec or history is corrected.
+		result, statusErr := r.failTerminally(ctx, md, err)
+		return plan, &result, statusErr
+	}
+	if err := r.applyChildren(ctx, desired); err != nil {
+		return plan, nil, err
+	}
+	if gatewayRouteApplicable(plan.Gateway, primary, candidate) {
+		if err := r.reconcileGatewayRoute(ctx, renderMD, plan.Gateway.Weight); err != nil {
+			plan.Gateway.RouteReady = false
+			plan.GatewayReason = "GatewayApplyFailed"
+			plan.GatewayMessage = err.Error()
+			plan.GatewayError = err
+			return plan, nil, nil
+		}
+	}
+	if desired.CanaryDeployment == nil {
+		if err := r.deleteCanaryDeployment(ctx, md); err != nil {
+			return plan, nil, err
+		}
+	}
+
+	r.emitRolloutEvents(md, plan)
+	// Consume annotations after they have affected the rollout.
+	if plan.Gateway == nil || !plan.Active || plan.Output.Action == canary.ActionPromote ||
+		plan.Output.Action == canary.ActionRollback {
+		return plan, nil, r.clearRolloutAnnotations(ctx, md)
+	}
+	return plan, nil, nil
 }
 
 // holdLegacyTelemetryMigration exposes an actionable, durable hold without
@@ -397,21 +436,30 @@ func (r *ModelDeploymentReconciler) renderRollout(
 		Replicas: plan.PrimaryReplicas,
 	}
 
-	if plan.CanaryRevision == "" || plan.CanaryReplicas <= 0 {
-		return buildChildren(md, primary, nil, r.renderOptions())
+	var candidate *variantPlan
+	if plan.CanaryRevision != "" && plan.CanaryReplicas > 0 {
+		canarySpec, err := r.specForRevision(ctx, md, target, plan.CanaryRevision, targetSpec)
+		if err != nil {
+			return desiredChildren{}, err
+		}
+		candidate = &variantPlan{Spec: canarySpec, Revision: plan.CanaryRevision, Replicas: plan.CanaryReplicas}
 	}
 
-	canarySpec, err := r.specForRevision(ctx, md, target, plan.CanaryRevision, targetSpec)
+	children, err := buildChildren(md, primary, candidate, r.renderOptions())
 	if err != nil {
 		return desiredChildren{}, err
 	}
-
-	canary := variantPlan{
-		Spec:     canarySpec,
-		Revision: plan.CanaryRevision,
-		Replicas: plan.CanaryReplicas,
+	if plan.Gateway != nil && plan.Gateway.Stage != "" {
+		// The Gateway handoff owns all surge. A child Deployment must not
+		// independently create extra Pods when a drained variant is rebuilt.
+		children.Deployment.Spec.WithStrategy(appsv1ac.DeploymentStrategy().WithType(appsv1.RecreateDeploymentStrategyType))
+		if children.CanaryDeployment != nil {
+			children.CanaryDeployment.Spec.WithStrategy(
+				appsv1ac.DeploymentStrategy().WithType(appsv1.RecreateDeploymentStrategyType),
+			)
+		}
 	}
-	return buildChildren(md, primary, &canary, r.renderOptions())
+	return children, nil
 }
 
 // specForRevision reconstructs the spec a revision was recorded with.
@@ -655,7 +703,7 @@ func (r *ModelDeploymentReconciler) updateStatus(
 
 	if !wasReady && nowReady {
 		r.event(md, corev1.EventTypeNormal, inferencev1alpha1.EventReasonRolloutComplete,
-			"Rollout", fmt.Sprintf("Revision %s is serving", obs.Revision))
+			"Rollout", fmt.Sprintf("Revision %s is serving", firstNonEmpty(obs.PrimaryRevision, obs.Revision)))
 	}
 	return nil
 }

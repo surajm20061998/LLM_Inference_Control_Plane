@@ -164,7 +164,7 @@ func (r *ModelDeploymentReconciler) reconcileObservability(
 		ShimEnabled: md.Spec.Serving.ShimEnabled(),
 	})
 
-	if applyErr := r.applyObservabilityChild(ctx, md, sm); applyErr != nil {
+	if applyErr := r.applyOwnedOptionalChild(ctx, md, sm); applyErr != nil {
 		return metricsVerdict{
 			Status:  metav1.ConditionFalse,
 			Reason:  inferencev1alpha1.ReasonReconciling,
@@ -253,7 +253,7 @@ func (r *ModelDeploymentReconciler) reconcilePrometheusRule(
 		Spec:      &md.Spec.Observability,
 	})
 
-	if err := r.applyObservabilityChild(ctx, md, rule); err != nil {
+	if err := r.applyOwnedOptionalChild(ctx, md, rule); err != nil {
 		return "", metav1.ConditionFalse, fmt.Errorf("applying PrometheusRule: %w", err)
 	}
 
@@ -367,20 +367,20 @@ func (r *ModelDeploymentReconciler) observabilityResync(ctx context.Context, md 
 	return 270*time.Second + time.Duration(h.Sum32()%61)*time.Second
 }
 
-// applyObservabilityChild repairs only our children. Create first on absence,
+// applyOwnedOptionalChild repairs only our children. Create first on absence,
 // then use a resource-version precondition for apply: a concurrent replacement
 // must fail instead of being adopted by ForceOwnership.
-func (r *ModelDeploymentReconciler) applyObservabilityChild(ctx context.Context, md *inferencev1alpha1.ModelDeployment, desired *unstructured.Unstructured) error {
+func (r *ModelDeploymentReconciler) applyOwnedOptionalChild(ctx context.Context, md *inferencev1alpha1.ModelDeployment, desired *unstructured.Unstructured) error {
 	gvk := desired.GroupVersionKind()
 	existing := &unstructured.Unstructured{}
 	existing.SetGroupVersionKind(gvk)
-	err := r.Get(ctx, client.ObjectKeyFromObject(desired), existing)
+	err := r.reader().Get(ctx, client.ObjectKeyFromObject(desired), existing)
 	if apierrors.IsNotFound(err) {
 		existing = desired.DeepCopy()
 		err = r.Create(ctx, existing, client.FieldOwner(naming.FieldManager))
 	}
 	if err != nil {
-		r.invalidateMissingObservabilityKind(gvk, err)
+		r.invalidateMissingOptionalKind(gvk, err)
 		return err
 	}
 	if !metav1.IsControlledBy(existing, md) {
@@ -389,11 +389,11 @@ func (r *ModelDeploymentReconciler) applyObservabilityChild(ctx context.Context,
 	desired.SetResourceVersion(existing.GetResourceVersion())
 	err = r.Apply(ctx, client.ApplyConfigurationFromUnstructured(desired),
 		client.FieldOwner(naming.FieldManager), client.ForceOwnership)
-	r.invalidateMissingObservabilityKind(gvk, err)
+	r.invalidateMissingOptionalKind(gvk, err)
 	return err
 }
 
-func (r *ModelDeploymentReconciler) invalidateMissingObservabilityKind(gvk schema.GroupVersionKind, err error) {
+func (r *ModelDeploymentReconciler) invalidateMissingOptionalKind(gvk schema.GroupVersionKind, err error) {
 	if !apierrors.IsNotFound(err) && !meta.IsNoMatchError(err) {
 		return
 	}

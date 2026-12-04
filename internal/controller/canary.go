@@ -85,6 +85,13 @@ type rollout struct {
 	// event the audit trail depends on, and re-announced a "stall" on every
 	// later pass that merely kept the rejected revision held.
 	StallReverted bool
+
+	// Gateway carries the route intent and the durable capacity handoff.
+	Gateway              *inferencev1alpha1.CanaryGatewayStatus
+	GatewayReason        string
+	GatewayMessage       string
+	GatewayError         error
+	PersistGatewayIntent bool
 }
 
 // planRollout decides what should be running this pass.
@@ -101,12 +108,13 @@ func (r *ModelDeploymentReconciler) planRollout(
 	target string,
 	primaryDep *appsv1.Deployment,
 	canaryDep *appsv1.Deployment,
+	route canary.RouteObservation,
 ) rollout {
 	total := replicasFor(md)
 
 	res := rollout{PrimaryRevision: target, PrimaryReplicas: total}
 	if md.Spec.Rollout.IsCanary() {
-		res = r.planCanary(ctx, md, target, canaryDep, total)
+		res = r.planCanary(ctx, md, target, canaryDep, total, route)
 	}
 
 	res = holdRejectedRevision(md, res, target)
@@ -255,6 +263,7 @@ func (r *ModelDeploymentReconciler) planCanary(
 	target string,
 	canaryDep *appsv1.Deployment,
 	total int32,
+	route canary.RouteObservation,
 ) rollout {
 	log := logf.FromContext(ctx).WithName("canary")
 
@@ -271,6 +280,7 @@ func (r *ModelDeploymentReconciler) planCanary(
 		TotalReplicas:  total,
 		Approved:       annotationTrue(md, naming.AnnoPromote),
 		Aborted:        annotationTrue(md, naming.AnnoAbort),
+		Route:          route,
 	}
 	if canaryDep != nil && canaryDep.Spec.Replicas != nil {
 		in.Deployment = canary.DeploymentObservation{
@@ -459,6 +469,8 @@ func canaryPlan(md *inferencev1alpha1.ModelDeployment) canary.Plan {
 		InconclusiveLimit:     a.ResolvedInconclusiveLimit(),
 		OnInconclusive:        a.ResolvedOnInconclusive(),
 		RequireApproval:       c.ApprovalRequired(),
+		GatewayRouting:        c.TrafficRouting.Mode == inferencev1alpha1.TrafficRoutingGatewayAPI,
+		FixedCanaryReplicas:   c.Scale.FixedReplicas(),
 		// Reused from the rollout spec rather than given its own field: it
 		// answers the same question ("how long may this take before we call it
 		// failed?"), and a second knob would let the two drift into a
@@ -473,11 +485,20 @@ func canaryPlan(md *inferencev1alpha1.ModelDeployment) canary.Plan {
 // stored alpha resources remain editable while operators remove invalid fixed
 // capacity settings before a future admission validation rule is introduced.
 func validateCanaryRouting(spec *inferencev1alpha1.ModelDeploymentSpec) error {
-	if !spec.Rollout.IsCanary() || spec.Rollout.Canary.Scale == nil {
+	if !spec.Rollout.IsCanary() {
 		return nil
 	}
 	c := spec.Rollout.Canary
-	if c.TrafficRouting.Mode != "" && c.TrafficRouting.Mode != inferencev1alpha1.TrafficRoutingReplica {
+	if c.TrafficRouting.Mode == inferencev1alpha1.TrafficRoutingGatewayAPI {
+		if c.TrafficRouting.GatewayAPI == nil || c.TrafficRouting.GatewayAPI.GatewayRef.Name == "" {
+			return fmt.Errorf("GatewayAPI traffic routing requires spec.rollout.canary.trafficRouting.gatewayAPI.gatewayRef.name")
+		}
+		if weights := c.StepLadder(); weights[len(weights)-1] == 100 {
+			return fmt.Errorf("GatewayAPI traffic weights must be below 100; full traffic is reserved for the capacity handoff")
+		}
+		return nil
+	}
+	if c.Scale == nil {
 		return nil
 	}
 	if c.Scale.Replicas != nil {
@@ -761,7 +782,7 @@ func (r *ModelDeploymentReconciler) emitRolloutEvents(
 			out.Message+" — "+failedCheckSummary(res.Round))
 	}
 
-	if canary.IsQuantized(out.DesiredWeight, out.RealizedWeight) && res.Active {
+	if res.Gateway == nil && canary.IsQuantized(out.DesiredWeight, out.RealizedWeight) && res.Active {
 		r.event(md, corev1.EventTypeWarning, inferencev1alpha1.EventReasonWeightQuantized, "Split",
 			fmt.Sprintf(
 				"Requested %d%% traffic to the canary but %d replicas can only express %d%%; "+

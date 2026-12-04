@@ -189,6 +189,10 @@ func (r *ModelDeploymentReconciler) reconcileAutoscaling(
 	if !out.Changed {
 		return verdict, nil
 	}
+	if gateway := savedGateway(md); gateway != nil && gateway.Stage != "" && out.Replicas < in.Current {
+		verdict.Message = "Deferring autoscaler scale-down during the Gateway traffic handoff"
+		return verdict, nil
+	}
 
 	if err := r.applyReplicas(ctx, md, out.Replicas); err != nil {
 		return verdict, err

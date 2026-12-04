@@ -766,6 +766,99 @@ func TestReplicaCapacityFollowsEveryRung(t *testing.T) {
 	}
 }
 
+func TestGatewayLadderWaitsForAcknowledgedRouteAndRollsBack(t *testing.T) {
+	t.Parallel()
+
+	plan := testPlan(func(p *Plan) {
+		p.GatewayRouting = true
+		p.FixedCanaryReplicas = 1
+		p.Weights = []int32{25, 50, 75}
+		p.Window = 10 * time.Second
+		p.FailureThreshold = 1
+	})
+	in := Input{
+		Now: t0, Plan: plan,
+		TargetRevision: revTarget, StableRevision: revStable, TotalReplicas: 4,
+	}
+	out := Next(in)
+	if out.Action != ActionStart || out.DesiredWeight != 25 || out.Primary != 3 || out.Canary != 1 {
+		t.Fatalf("start: want 25%% with three stable and one candidate, got %+v", out)
+	}
+	in.Deployment = readyDeployment(plan, 0, in.TotalReplicas)
+	for i, weight := range plan.Weights {
+		in.State = out.State
+		in.Route = RouteObservation{UID: "route-uid", Generation: int64(i + 1)}
+		in.Round = round(inferencev1alpha1.VerdictPass)
+		out = Next(in)
+		if out.Action != ActionWait || out.DesiredWeight != weight || out.Primary != 3 || out.Canary != 1 ||
+			!out.State.AvailableSince.IsZero() || !out.State.LastAnalysis.IsZero() {
+			t.Fatalf("unacknowledged rung %d%%: want wait without evidence, got %+v", weight, out)
+		}
+
+		in.State = out.State
+		in.Route.Ready = true
+		in = Observe(in)
+		in.Now = in.Now.Add(plan.InitialDelay + plan.Window)
+		if !DueForAnalysis(in.Now, plan, in.State) {
+			t.Fatalf("acknowledged rung %d%%: analysis is not due after a full window", weight)
+		}
+		if i == len(plan.Weights)-1 {
+			in.Round = round(inferencev1alpha1.VerdictFail)
+			out = Next(in)
+			if out.Action != ActionRollback || out.State.StableRevision != revStable || out.State.FailedRevision != revTarget {
+				t.Fatalf("failed at %d%%: want rollback to stable with a recorded failed revision, got %+v", weight, out)
+			}
+			continue
+		}
+		in.Round = round(inferencev1alpha1.VerdictPass)
+		out = Next(in)
+		if out.Action != ActionAdvance || out.DesiredWeight != plan.Weights[i+1] || out.Primary != 3 || out.Canary != 1 {
+			t.Fatalf("passed at %d%%: want advance with the same split, got %+v", weight, out)
+		}
+	}
+}
+
+func TestGatewayRouteChangesResetEvidence(t *testing.T) {
+	t.Parallel()
+	const routeUID = "active-route"
+
+	plan := testPlan(func(p *Plan) {
+		p.GatewayRouting = true
+		p.FixedCanaryReplicas = 1
+		p.Window = 10 * time.Second
+	})
+	in := Input{
+		Now: t0, Plan: plan, State: warmState(0),
+		TargetRevision: revTarget, StableRevision: revStable, TotalReplicas: 4,
+		Deployment: readyDeployment(plan, 0, 4),
+		Route:      RouteObservation{UID: routeUID, Generation: 2, Ready: true},
+	}
+	in = Observe(in)
+	in.Now = in.Now.Add(plan.InitialDelay + plan.Window)
+	if !DueForAnalysis(in.Now, plan, in.State) {
+		t.Fatal("expected due analysis on the original route")
+	}
+
+	for _, tc := range []struct {
+		name  string
+		route RouteObservation
+	}{
+		{name: "recreated route", route: RouteObservation{UID: "new-route", Generation: 1, Ready: true}},
+		{name: "new generation", route: RouteObservation{UID: routeUID, Generation: 3, Ready: true}},
+		{name: "lost acknowledgement", route: RouteObservation{UID: routeUID, Generation: 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := in
+			changed.Route = tc.route
+			changed.Round = round(inferencev1alpha1.VerdictPass)
+			changed = Observe(changed)
+			if changed.Round != nil || DueForAnalysis(changed.Now, plan, changed.State) {
+				t.Fatalf("old evidence remained usable after route changed: %+v", changed.State)
+			}
+		})
+	}
+}
+
 func TestAggregatePrecedence(t *testing.T) {
 	t.Parallel()
 

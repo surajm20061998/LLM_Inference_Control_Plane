@@ -114,6 +114,10 @@ type Plan struct {
 	// ladder means promote immediately, which is a valid degenerate case.
 	Weights []int32
 
+	// GatewayRouting decouples request weights from replica counts.
+	GatewayRouting      bool
+	FixedCanaryReplicas int32
+
 	// Interval is how often an analysis round runs.
 	Interval time.Duration
 
@@ -218,6 +222,10 @@ type Input struct {
 	// Deployment is the observed candidate, not merely its availability flag.
 	Deployment DeploymentObservation
 
+	// Route is authoritative only for Gateway routing. Ready requires both
+	// the current route acknowledgement and the primary's planned capacity.
+	Route RouteObservation
+
 	// Round is this pass's analysis outcome, or nil when no round was run —
 	// either because it was not due, or because the canary is not being
 	// analysed yet.
@@ -242,6 +250,12 @@ type DeploymentObservation struct {
 	AvailableReplicas  int32
 }
 
+type RouteObservation struct {
+	UID        string
+	Generation int64
+	Ready      bool
+}
+
 // Observe binds readiness to the current rung before either querying metrics or
 // consuming a supplied verdict. A replaced Deployment or a capacity change must
 // collect a fresh warm-up and measurement window even if old pods remain ready.
@@ -256,6 +270,10 @@ func Observe(in Input) Input {
 		TotalReplicas: in.TotalReplicas, CanaryReplicas: count,
 		Generation: in.Deployment.Generation, DeploymentUID: in.Deployment.UID,
 	}
+	if in.Plan.GatewayRouting {
+		target.RouteUID = in.Route.UID
+		target.RouteGeneration = in.Route.Generation
+	}
 	changed := target != st.ReadinessTarget
 	if st.ReadinessTarget.DeploymentUID != "" &&
 		st.ReadinessTarget.DeploymentUID != target.DeploymentUID {
@@ -269,6 +287,7 @@ func Observe(in Input) Input {
 		in.Deployment.ObservedGeneration >= in.Deployment.Generation &&
 		in.Deployment.Replicas == count && in.Deployment.UpdatedReplicas == count &&
 		in.Deployment.ReadyReplicas == count && in.Deployment.AvailableReplicas == count
+	ready = ready && (!in.Plan.GatewayRouting || in.Route.Ready)
 	if changed || !ready {
 		st.ReadinessTarget = target
 		st.AvailableSince = time.Time{}
@@ -521,6 +540,13 @@ func begin(in Input) Output {
 // cannot express a split. Once capacity increases, analyse calls start and the
 // deadline begins from that later instant.
 func capacityHold(in Input) Output {
+	message := "Replica-based traffic splitting needs at least 2 replicas to divide; " +
+		"spec.replicas is " + itoa(in.TotalReplicas) + ", so revision " + in.TargetRevision +
+		" cannot start; holding the stable revision until capacity is increased"
+	if in.Plan.GatewayRouting {
+		message = "Gateway canary capacity must leave at least one stable replica; " +
+			"holding the stable revision until capacity is increased"
+	}
 	return Output{
 		State: State{
 			Phase:          PhaseWaiting,
@@ -533,10 +559,8 @@ func capacityHold(in Input) Output {
 		DesiredWeight:  0,
 		RealizedWeight: 0,
 		Reason:         inferencev1alpha1.ReasonInsufficientReplicas,
-		Message: "Replica-based traffic splitting needs at least 2 replicas to divide; " +
-			"spec.replicas is " + itoa(in.TotalReplicas) + ", so revision " + in.TargetRevision +
-			" cannot start; holding the stable revision until capacity is increased",
-		RequeueAfter: in.Plan.Interval,
+		Message:        message,
+		RequeueAfter:   in.Plan.Interval,
 	}
 }
 
@@ -881,10 +905,16 @@ func rollback(in Input, st State, reason, message string) Output {
 	}
 }
 
-// splitFor implements Replica routing: capacity and configured share are the
-// same mechanism, so a fixed candidate count cannot override a ladder.
 func splitFor(in Input, weight int32) (primary, canary int32) {
+	if in.Plan.GatewayRouting {
+		return SplitGateway(in.TotalReplicas, weight, in.Plan.FixedCanaryReplicas)
+	}
 	return Split(in.TotalReplicas, weight)
+}
+
+// RungWeight returns the requested weight at the persisted rung.
+func RungWeight(plan Plan, step int32) int32 {
+	return weightAt(plan, step)
 }
 
 // weightAt returns the ladder's weight at an index, clamped into range.

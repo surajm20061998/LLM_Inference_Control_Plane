@@ -156,9 +156,8 @@ type CanarySpec struct {
 	// +optional
 	TrafficRouting TrafficRoutingSpec `json:"trafficRouting,omitempty"`
 
-	// Scale is reserved for routing that can weight traffic independently of
-	// capacity. Replica mode rejects replicas and matchTrafficWeight=false:
-	// every rung must size the candidate proportionally to its requested weight.
+	// Scale configures candidate capacity. GatewayAPI mode can keep capacity
+	// fixed across rungs. Replica mode requires proportional capacity.
 	//
 	// +optional
 	Scale *CanaryScaleSpec `json:"scale,omitempty"`
@@ -177,7 +176,7 @@ type CanarySpec struct {
 }
 
 // TrafficRoutingMode selects the traffic-splitting mechanism.
-// +kubebuilder:validation:Enum=Replica
+// +kubebuilder:validation:Enum=Replica;GatewayAPI
 type TrafficRoutingMode string
 
 const (
@@ -199,34 +198,114 @@ const (
 	// reports the configured, quantized replica share; it is not a measurement
 	// of request distribution.
 	TrafficRoutingReplica TrafficRoutingMode = "Replica"
+
+	// TrafficRoutingGatewayAPI splits HTTP requests through a managed HTTPRoute.
+	// The Gateway itself is provided by the platform operator.
+	TrafficRoutingGatewayAPI TrafficRoutingMode = "GatewayAPI"
 )
 
 // TrafficRoutingSpec configures how traffic is divided between variants.
+// +kubebuilder:validation:XValidation:rule="(self.mode == 'GatewayAPI') == has(self.gatewayAPI)",message="gatewayAPI must be set exactly when mode is GatewayAPI"
 type TrafficRoutingSpec struct {
 	// Mode selects the splitting mechanism.
 	// +optional
 	// +kubebuilder:default=Replica
 	Mode TrafficRoutingMode `json:"mode,omitempty"`
+
+	// GatewayAPI configures the parent and hostnames of the managed HTTPRoute.
+	// +optional
+	GatewayAPI *GatewayAPIRoutingSpec `json:"gatewayAPI,omitempty"`
 }
 
-// CanaryScaleSpec configures candidate capacity. Replica routing supports only
-// an omitted value or matchTrafficWeight=true. Fixed capacity requires a future
-// routing mode that weights requests independently of pod counts.
+// GatewayAPIRoutingSpec selects the Gateway that receives the managed HTTPRoute.
+type GatewayAPIRoutingSpec struct {
+	// GatewayRef identifies the platform-managed Gateway.
+	GatewayRef GatewayReference `json:"gatewayRef"`
+
+	// SectionName selects a Gateway listener by name. When omitted, the route
+	// can attach to any compatible listener that allows it.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	SectionName string `json:"sectionName,omitempty"`
+
+	// Hostnames match the HTTP Host header. When omitted, the chosen listener
+	// controls the hostnames. Use a dedicated listener or hostname per route.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^(\*\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Hostnames []string `json:"hostnames,omitempty"`
+
+	// HandoffSurgeReplicas limits the additional pods allowed during the
+	// promotion or rollback handoff. Zero requires all handoff steps to fit
+	// within steady capacity.
+	// +optional
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	HandoffSurgeReplicas *int32 `json:"handoffSurgeReplicas,omitempty"`
+}
+
+// GatewayReference identifies a Gateway in the same or an allowed namespace.
+type GatewayReference struct {
+	// Name is the Gateway name.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Name string `json:"name"`
+
+	// Namespace is the Gateway namespace. It defaults to the ModelDeployment
+	// namespace. Cross-namespace attachment requires the Gateway listener to
+	// permit routes from the ModelDeployment namespace.
+	// +optional
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// ResolvedHandoffSurgeReplicas returns the permitted temporary capacity.
+func (g *GatewayAPIRoutingSpec) ResolvedHandoffSurgeReplicas() int32 {
+	if g == nil || g.HandoffSurgeReplicas == nil {
+		return 1
+	}
+	return *g.HandoffSurgeReplicas
+}
+
+// CanaryScaleSpec configures candidate capacity. Replica routing requires
+// proportional capacity. GatewayAPI routing supports a fixed count.
 //
 // Exactly one member may be set.
 //
 // +kubebuilder:validation:XValidation:rule="[has(self.replicas), has(self.matchTrafficWeight)].filter(x, x).size() <= 1",message="set at most one of replicas and matchTrafficWeight"
 type CanaryScaleSpec struct {
-	// Replicas pins the canary to a fixed number of pods for the whole
-	// rollout, regardless of its traffic weight.
+	// Replicas pins the canary to a fixed number of pods at each analysis rung,
+	// regardless of its traffic weight. The combined fleet must have room for
+	// these pods and at least one primary pod.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	Replicas *int32 `json:"replicas,omitempty"`
 
 	// MatchTrafficWeight sizes the canary in proportion to its weight. This is
-	// the default behaviour.
+	// the default behavior. In GatewayAPI mode, false pins the canary to one
+	// pod.
 	// +optional
 	MatchTrafficWeight *bool `json:"matchTrafficWeight,omitempty"`
+}
+
+// FixedReplicas returns the fixed candidate capacity for GatewayAPI routing.
+// Zero selects proportional capacity.
+func (c *CanaryScaleSpec) FixedReplicas() int32 {
+	if c == nil {
+		return 0
+	}
+	if c.Replicas != nil {
+		return *c.Replicas
+	}
+	if c.MatchTrafficWeight != nil && !*c.MatchTrafficWeight {
+		return 1
+	}
+	return 0
 }
 
 // CanaryReadinessTarget identifies the rung and Deployment incarnation whose
@@ -244,6 +323,13 @@ type CanaryReadinessTarget struct {
 	Generation int64 `json:"generation"`
 	// DeploymentUID distinguishes a deleted and recreated Deployment.
 	DeploymentUID string `json:"deploymentUID"`
+	// RouteGeneration binds GatewayAPI evidence to the acknowledged HTTPRoute
+	// generation for this rung.
+	// +optional
+	RouteGeneration int64 `json:"routeGeneration,omitempty"`
+	// RouteUID distinguishes a deleted and recreated HTTPRoute.
+	// +optional
+	RouteUID string `json:"routeUID,omitempty"`
 }
 
 // Resolved accessors. Each returns the effective value including defaults, so

@@ -1,0 +1,147 @@
+{
+  "gitBaseline": "eeca51f5e2408cd1223e5e2d8302295c4fd08b04",
+  "workingTree": true,
+  "kubernetes": "v1.35.8",
+  "kind": "v0.33.0",
+  "gatewayAPI": "v1.6.1",
+  "envoyGateway": "v1.10.0",
+  "envoyChartDigest": "sha256:dcb82a14c04b426615a71d97222c7edf9f5ff58b800d241e71ac5784ae6dc7b7",
+  "controllerImageDigest": "sha256:360b55cc06ded55af5ecbaf071399cb7ae975150cbac4cf4539834b751640c16",
+  "envoyImages": {
+    "envoy-gateway": "docker.io/envoyproxy/gateway@sha256:c2243d43518bed91d3ed8c2db849a4b7a14ac9b96eb019f2ab104bb1ca8572b1",
+    "envoy": "docker.io/envoyproxy/envoy@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded",
+    "shutdown-manager": "docker.io/envoyproxy/gateway@sha256:c2243d43518bed91d3ed8c2db849a4b7a14ac9b96eb019f2ab104bb1ca8572b1"
+  },
+  "prometheusChart": "88.6.2",
+  "stages": [
+    {
+      "weight": 25,
+      "primaryReplicas": 3,
+      "canaryPods": 1,
+      "canaryDeploymentUID": "5382ec7f-2c5b-4e06-a053-c92715928f73",
+      "canaryPodUID": "f10f8f24-6ddd-4912-8ae6-00129c340591",
+      "routeGeneration": 2,
+      "samples": {
+        "2": {
+          "requests": 256,
+          "canary": 64,
+          "connections": 1
+        },
+        "1.1": {
+          "requests": 256,
+          "canary": 64,
+          "connections": 1
+        }
+      }
+    },
+    {
+      "weight": 50,
+      "primaryReplicas": 3,
+      "canaryPods": 1,
+      "canaryDeploymentUID": "5382ec7f-2c5b-4e06-a053-c92715928f73",
+      "canaryPodUID": "f10f8f24-6ddd-4912-8ae6-00129c340591",
+      "routeGeneration": 3,
+      "samples": {
+        "2": {
+          "requests": 256,
+          "canary": 128,
+          "connections": 1
+        },
+        "1.1": {
+          "requests": 256,
+          "canary": 128,
+          "connections": 1
+        }
+      }
+    },
+    {
+      "weight": 75,
+      "primaryReplicas": 3,
+      "canaryPods": 1,
+      "canaryDeploymentUID": "5382ec7f-2c5b-4e06-a053-c92715928f73",
+      "canaryPodUID": "f10f8f24-6ddd-4912-8ae6-00129c340591",
+      "routeGeneration": 4,
+      "samples": {
+        "2": {
+          "requests": 256,
+          "canary": 192,
+          "connections": 1
+        },
+        "1.1": {
+          "requests": 256,
+          "canary": 192,
+          "connections": 1
+        }
+      }
+    }
+  ],
+  "rollback": {
+    "stableRevision": "fc8fb965c",
+    "rejectedRevision": "5fcc57888",
+    "events": [
+      "27s         Warning   CanaryAborted       modeldeployment/weighted-model                 Rollout aborted by llmcp.io/abort"
+    ],
+    "postRollbackCandidateRequests": {
+      "2": "0/64",
+      "1.1": "0/64"
+    },
+    "inFlightStreamsCompleted": 6,
+    "candidateStreamsCompleted": 5,
+    "finalPhase": "Available",
+    "finalReadyPrimaryReplicas": 4
+  },
+  "regression": {
+    "stableRevision": "fc8fb965c",
+    "rejectedRevision": "d8f487d87",
+    "events": [
+      "31s         Warning   CanaryRolledBack    modeldeployment/weighted-model                 Rolling back: 1 failed checks reached the threshold of 1"
+    ],
+    "postRollbackCandidateRequests": {
+      "2": "0/64"
+    },
+    "finalPhase": "Available",
+    "finalReadyPrimaryReplicas": 4,
+    "failedChecks": [
+      {
+        "message": "1 exceeds the maximum of 100m",
+        "name": "server-error-rate",
+        "threshold": "<= 100m",
+        "value": "1",
+        "verdict": "Fail"
+      }
+    ]
+  },
+  "promotion": {
+    "stageAtRestart": {
+      "stage": "PromoteToCandidate",
+      "weight": 50,
+      "routeGeneration": 3,
+      "primaryReplicas": 3,
+      "canaryReplicas": 2
+    },
+    "managerBefore": {
+      "uid": "22b7fd18-8a56-4d31-90d5-24f6358ff5fc",
+      "imageID": "docker.io/library/import-2026-12-04@sha256:360b55cc06ded55af5ecbaf071399cb7ae975150cbac4cf4539834b751640c16"
+    },
+    "managerAfter": {
+      "uid": "aa3f1d6c-6de6-4cb9-a138-cf2f44282100",
+      "imageID": "docker.io/library/import-2026-12-04@sha256:360b55cc06ded55af5ecbaf071399cb7ae975150cbac4cf4539834b751640c16"
+    },
+    "promotedRevision": "5fcc57888",
+    "finalPhase": "Available",
+    "finalReadyPrimaryReplicas": 4,
+    "finalCanaryReplicas": 0,
+    "capacitySamples": 189,
+    "peakDesiredPods": 5,
+    "peakObservedPods": 5,
+    "modelListRequestsSucceeded": 384,
+    "modelListRequestsFailed": 0,
+    "afterPromotion": {
+      "requestedWeight": 0,
+      "protocol": "2",
+      "requests": 64,
+      "candidateRequests": 0,
+      "observedPercent": 0
+    }
+  }
+}

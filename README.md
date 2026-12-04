@@ -51,7 +51,7 @@ These scenarios map directly to the [`ModelDeployment` API](api/v1alpha1/modelde
 
 ## Architecture
 
-The controller uses ordinary Kubernetes resources and keeps the request path separate from the decision path.
+The controller uses ordinary Kubernetes resources and keeps the request path separate from the decision path. This diagram shows the default Replica routing path.
 
 ```mermaid
 flowchart TB
@@ -94,7 +94,7 @@ The reconciliation order is visible in [`ModelDeploymentReconciler.Reconcile`](i
 
 ### Request and telemetry path
 
-Every inference request passes through the shim before it reaches the engine. The public Service does not expose the engine port directly.
+With the serving shim enabled, inference requests pass through it before reaching the engine. The serving Service and Gateway backends target the shim.
 
 ```mermaid
 flowchart LR
@@ -124,9 +124,12 @@ sequenceDiagram
     participant P as Prometheus
 
     User->>API: Change model, engine, startup, or shim configuration
-    C->>C: Resolve runtime defaults and record a v2 ControllerRevision
+    C->>C: Resolve runtime defaults and record a ControllerRevision
     C->>K: Keep stable primary and create candidate canary
     K-->>C: Every candidate replica for this rung becomes ready
+    opt Gateway API mode
+        C->>C: Wait for Gateway acknowledgement of the new weight
+    end
     C->>C: Start a fresh warm-up and full analysis window
     C->>P: Verify resource-scoped shim identity
     C->>P: Require request-rate evidence and query checks
@@ -201,18 +204,38 @@ flowchart TD
 
 The position, counters, readiness target, metric-schema handshake, and rollback identities live in status rather than controller memory. Leader changes and manager restarts therefore resume the same rollout. Versioned history freezes effective runtime images and defaults, while legacy revision bytes remain decodable by their stored identity. A steady equivalent legacy workload is adopted without inventing a release; a legacy rollout using the old telemetry shape is held unchanged with an explicit abort instruction instead of being restarted under a new hash. Missing or contradictory history fails closed. The wire contract and upgrade behavior are documented in [ADR 0008](docs/adr/0008-versioned-workload-revisions.md).
 
-### Traffic exposure today
+### Canary traffic and capacity
 
-The implemented `Replica` routing mode puts both variants behind one Service and approximates exposure from their replica counts. With four total replicas, the representable configured shares are 25%, 50%, and 75%:
+`Replica` mode puts both variants behind one Service. With four replicas it changes the split from 3 primary and 1 canary to 2 and 2, then 1 and 3. Kubernetes balances connections, so actual request share can differ when clients reuse connections.
+
+`GatewayAPI` mode uses an `HTTPRoute` with separate primary and canary Services. The operator owns the route and references a Gateway you manage. Set `scale.replicas: 1` to keep one candidate pod throughout the ladder.
 
 ```mermaid
 flowchart LR
-    s1[25% configured<br/>3 primary · 1 canary] --> s2[50% configured<br/>2 primary · 2 canary]
-    s2 --> s3[75% configured<br/>1 primary · 3 canary]
-    s3 --> promote[Promote candidate<br/>4 primary · 0 canary]
+    client[Inference client] --> gateway[User-managed Gateway]
+    gateway --> route[LLMCP HTTPRoute]
+    route -->|75 / 50 / 25%| stable[Primary Service<br/>3 pods]
+    route -->|25 / 50 / 75%| candidate[Canary Service<br/>1 pod]
+    stable --> metrics[Scoped shim metrics]
+    candidate --> metrics
+    metrics -->|Advance or roll back| controller[LLMCP controller]
+    controller -->|Apply next weight| route
 ```
 
-`status.canary.currentWeight` is this configured pod ratio, not a measurement of request distribution. Kubernetes balances connections, and clients may reuse them. Once a complete request-start window exists, `status.canary.observedWeight` reports the measured share with its timestamp, window, and an explicit reason when evidence is missing or stale. That observation is display-only: rollout gates still compare operational quality rather than trying to steer from a noisy short-window percentage. Exact request-level weights require a routing layer such as Gateway API; that is [planned, not implemented](improvement_plan.md#request-weighted-routing-with-gateway-api).
+`status.canary.currentWeight` reports the configured pod ratio in Replica mode and the acknowledged route weight in Gateway mode. `status.canary.observedWeight` reports measured request-start share from a fresh Prometheus window. Gateway weights are relative allocations and individual samples vary. [Gateway API traffic splitting](https://gateway-api.sigs.k8s.io/guides/user-guides/traffic-splitting/)
+
+In a Kind run with Envoy Gateway 1.10.0, the same candidate pod served all three rungs. Each protocol reused one client connection for 256 requests per rung.
+
+| Requested candidate share | HTTP/1.1 candidate requests | HTTP/2 candidate requests | Primary / canary pods |
+|---:|---:|---:|---:|
+| 25% | 64 / 256 | 64 / 256 | 3 / 1 |
+| 50% | 128 / 256 | 128 / 256 | 3 / 1 |
+| 75% | 192 / 256 | 192 / 256 | 3 / 1 |
+| 0% after rollback | 0 / 64 | 0 / 64 | 4 / 0 |
+
+After an abort at 75%, the Gateway returned new traffic to the original primary and all six in-flight SSE responses finished. In a separate run, an injected candidate-only 5xx regression triggered automatic rollback and sent 0 of 64 recovery requests to the rejected candidate.
+
+The promotion test restarted the controller during an acknowledged capacity handoff. Its replacement finished promoting the candidate to four primary pods. All 384 model-list probes succeeded, and the 189 capacity samples peaked at five workload pods. [Weighted rollout runbook](docs/gateway-routing.md) · [Live Kind evidence](docs/gateway-routing-evidence.json)
 
 ## Demand-aware autoscaling
 
@@ -366,12 +389,12 @@ LLMCP is an early `v1alpha1` project. Its current boundary is explicit:
 |---|---|
 | Inference engine | **Implemented:** llama.cpp. The deterministic fake engine is test infrastructure, not a public engine type. |
 | Model sources | OCI image, per-pod Hugging Face download, and read-only mounts from prepopulated filesystem PVCs. Persistent Hub caching is planned. |
-| Service exposure | **Implemented:** in-cluster `ClusterIP`. **Not implemented:** public ingress or Gateway ownership. |
-| Canary routing | **Implemented:** approximate replica-based distribution behind one Service. **Not implemented:** exact request-level weights. |
+| Service exposure | In-cluster `ClusterIP` or HTTP/HTTPS through an existing Gateway. The platform team manages listeners, certificates, and external access. |
+| Canary routing | Default replica-based distribution or independent request weights through Gateway API v1. The Gateway path has live Kind evidence with Envoy Gateway 1.10.0. |
 | Safety signals | **Implemented:** operational Prometheus metrics and custom PromQL. **Not implemented:** semantic evaluation or shadow traffic. |
 | Metric identity | **Implemented:** built-in decisions, recording rules, alerts, and dashboards are isolated by namespace and ModelDeployment name. This is metric isolation, not an authorization or multi-tenant security boundary; custom PromQL must use the documented identity variables. |
 | Stream throughput | **Implemented:** content-chunk rate and explicit server-reported output-token rate with a configurable usage-sample floor. Missing usage is not estimated. Deprecated `output_tokens`/TPOT series retain their original chunk-based approximation for compatibility only. |
-| Rollback history | **Implemented:** v2 workload snapshots freeze effective engine/shim images, startup timeout, and derived runtime defaults; legacy identities are adopted only from matching stored and live evidence. Active pre-migration telemetry is held for an explicit abort rather than silently restarted. |
+| Rollback history | Versioned workload snapshots preserve effective engine/shim images, startup timeout and derived runtime defaults. The v3 format records placement and scratch-volume settings. Active legacy telemetry migration requires an explicit abort. |
 | Autoscaling | Minimum one replica. Scale-to-zero needs an always-available activation/request layer and is not implemented. |
 | Workload placement | Per-revision node selectors, affinity, tolerations, topology spread, PriorityClass and RuntimeClass. NVIDIA GPU quantities are validated and passed to Kubernetes. |
 | Prometheus access | Address and timeout are supported; authenticated and custom-TLS providers are not. |
@@ -386,6 +409,7 @@ The researched implementation sequence is maintained in [`improvement_plan.md`](
 | [API reference](docs/api.md) | What does every CRD field mean? |
 | [SLO runbook](docs/slo.md) | How are the generated alerts calculated and handled? |
 | [Metrics contract](docs/metrics.md) | What does each shim metric measure, and how are decisions isolated? |
+| [Weighted rollout runbook](docs/gateway-routing.md) | How do I run the fixed-capacity Gateway canary and verify rollback? |
 | [Improvement execution status](docs/implementation-status.md) | Which researched changes are implemented and which release gates remain? |
 | [ADR 0001](docs/adr/0001-spike-closed-loop.md) | What did the feasibility spike measure? |
 | [ADR 0002](docs/adr/0002-model-weight-delivery.md) | Why package production model weights separately? |

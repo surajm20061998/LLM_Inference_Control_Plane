@@ -1,0 +1,72 @@
+apiVersion: inference.llmcp.io/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: weighted-model
+spec:
+  replicas: 4
+  model:
+    name: stub-model
+    source:
+      image:
+        image: localhost:5001/llmcp-model:dev
+        path: /weights/model.gguf
+        pullPolicy: IfNotPresent
+  engine:
+    type: llamacpp
+    image: localhost:5001/llmcp-fakeengine:dev
+    imagePullPolicy: IfNotPresent
+    maxConcurrency: 8
+    env:
+      - name: LLMCP_FAKE_LOAD_MS
+        value: "1"
+      - name: LLMCP_FAKE_TTFT_MS
+        value: "5"
+      - name: LLMCP_FAKE_ITL_MS
+        value: "3"
+      - name: LLMCP_FAKE_TOKENS
+        value: "4"
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+  serving:
+    port: 8080
+    startupTimeout: 60s
+  rollout:
+    type: Canary
+    progressDeadline: 480s
+    canary:
+      stepWeights: [25, 50, 75]
+      requireApproval: true
+      trafficRouting:
+        mode: GatewayAPI
+        gatewayAPI:
+          gatewayRef:
+            name: weighted-gateway
+          sectionName: https
+          hostnames: [weighted-model.example.test]
+          handoffSurgeReplicas: 1
+      scale:
+        replicas: 1
+      analysis:
+        interval: 5s
+        window: 25s
+        initialDelay: 5s
+        failureThreshold: 1
+        onInconclusive: Wait
+        minRequestRate: "50m"
+        provider:
+          type: Prometheus
+          address: http://prometheus-operated.monitoring.svc:9090
+        metrics:
+          - name: server-error-rate
+            builtin: error-rate
+            thresholdRange:
+              max: "100m"
+  observability:
+    serviceMonitor:
+      enabled: true
+      interval: 5s

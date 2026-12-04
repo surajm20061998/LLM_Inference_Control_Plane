@@ -105,6 +105,35 @@ func TestSplitZeroTotal(t *testing.T) {
 	}
 }
 
+func TestSplitGateway(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name                    string
+		total, weight, fixed    int32
+		wantPrimary, wantCanary int32
+	}{
+		{name: "first rung", total: 4, weight: 25, fixed: 1, wantPrimary: 3, wantCanary: 1},
+		{name: "second rung", total: 4, weight: 50, fixed: 1, wantPrimary: 3, wantCanary: 1},
+		{name: "third rung", total: 4, weight: 75, fixed: 1, wantPrimary: 3, wantCanary: 1},
+		{name: "fixed capacity exceeds budget", total: 4, weight: 75, fixed: 4, wantPrimary: 4},
+		{name: "single primary", total: 1, weight: 25, fixed: 1, wantPrimary: 1},
+		{name: "zero weight", total: 4, fixed: 1, wantPrimary: 4},
+		{name: "proportional", total: 4, weight: 75, wantPrimary: 1, wantCanary: 3},
+		{name: "retain a primary at full weight", total: 4, weight: 100, wantPrimary: 1, wantCanary: 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, c := SplitGateway(tc.total, tc.weight, tc.fixed)
+			if p != tc.wantPrimary || c != tc.wantCanary {
+				t.Fatalf("SplitGateway(%d, %d, %d) = (%d, %d), want (%d, %d)",
+					tc.total, tc.weight, tc.fixed, p, c, tc.wantPrimary, tc.wantCanary)
+			}
+		})
+	}
+}
+
 func TestRealizedWeightIsHonest(t *testing.T) {
 	t.Parallel()
 

@@ -390,12 +390,13 @@ type CanaryStatus struct {
 	// +optional
 	DesiredWeight int32 `json:"desiredWeight,omitempty"`
 
-	// CurrentWeight is the configured replica share after quantisation.
+	// CurrentWeight is the configured canary share. In GatewayAPI mode it is
+	// the weight last acknowledged by the Gateway. In Replica mode it is the
+	// quantized share of desired replicas.
 	//
 	// Reported separately from DesiredWeight because replica-based splitting
-	// cannot configure 20% with 3 pods: the nearest share is 33%. This field is
-	// derived from desired replica counts, not measured request distribution;
-	// connection reuse can make observed traffic differ from the pod ratio.
+	// cannot configure 20% with 3 pods: the nearest share is 33%. ObservedWeight
+	// reports measured request distribution when evidence is available.
 	//
 	// +optional
 	CurrentWeight int32 `json:"currentWeight,omitempty"`
@@ -492,6 +493,50 @@ type CanaryStatus struct {
 	// Message is a human-readable summary of the current state.
 	// +optional
 	Message string `json:"message,omitempty"`
+
+	// Gateway records route acknowledgement, capacity, and any in-flight
+	// promotion or rollback handoff.
+	// +optional
+	Gateway *CanaryGatewayStatus `json:"gateway,omitempty"`
+}
+
+// CanaryGatewayStatus records the reconciliation state of a GatewayAPI rollout.
+type CanaryGatewayStatus struct {
+	// Stage is the current handoff stage. It is empty during regular analysis
+	// and steady serving.
+	// +optional
+	Stage string `json:"stage,omitempty"`
+	// Config preserves the active route attachment across spec edits and
+	// controller restarts while a handoff is in progress.
+	// +optional
+	Config *GatewayAPIRoutingSpec `json:"config,omitempty"`
+	// Weight is the requested HTTPRoute weight for the candidate.
+	Weight int32 `json:"weight"`
+	// RouteReady means the intended Gateway has accepted and resolved the
+	// desired route generation and its listener is programmed.
+	RouteReady bool `json:"routeReady"`
+	// RouteUID identifies the HTTPRoute being observed.
+	// +optional
+	RouteUID string `json:"routeUID,omitempty"`
+	// RouteGeneration identifies the HTTPRoute generation being observed.
+	// +optional
+	RouteGeneration int64 `json:"routeGeneration,omitempty"`
+	// TotalReplicas is the steady replica target. This value is fixed during
+	// a handoff.
+	TotalReplicas int32 `json:"totalReplicas"`
+	// PrimaryReplicas is the desired primary capacity.
+	PrimaryReplicas int32 `json:"primaryReplicas"`
+	// CanaryReplicas is the desired candidate capacity.
+	CanaryReplicas int32 `json:"canaryReplicas"`
+	// PrimaryReadyReplicas is the observed ready primary capacity. The
+	// candidate's ready capacity is reported in status.canary.readyReplicas.
+	PrimaryReadyReplicas int32 `json:"primaryReadyReplicas"`
+	// SurgeReplicas is the desired capacity in excess of the steady target.
+	SurgeReplicas int32 `json:"surgeReplicas"`
+	// DrainUntil is the earliest cleanup time after the Gateway stops sending
+	// new requests to a backend.
+	// +optional
+	DrainUntil *metav1.Time `json:"drainUntil,omitempty"`
 }
 
 // Resolved accessors for AnalysisSpec, so no caller repeats a default.

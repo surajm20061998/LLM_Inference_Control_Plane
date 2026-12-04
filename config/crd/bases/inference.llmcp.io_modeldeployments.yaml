@@ -2118,19 +2118,20 @@ spec:
                         type: boolean
                       scale:
                         description: |-
-                          Scale is reserved for routing that can weight traffic independently of
-                          capacity. Replica mode rejects replicas and matchTrafficWeight=false:
-                          every rung must size the candidate proportionally to its requested weight.
+                          Scale configures candidate capacity. GatewayAPI mode can keep capacity
+                          fixed across rungs. Replica mode requires proportional capacity.
                         properties:
                           matchTrafficWeight:
                             description: |-
                               MatchTrafficWeight sizes the canary in proportion to its weight. This is
-                              the default behaviour.
+                              the default behavior. In GatewayAPI mode, false pins the canary to one
+                              pod.
                             type: boolean
                           replicas:
                             description: |-
-                              Replicas pins the canary to a fixed number of pods for the whole
-                              rollout, regardless of its traffic weight.
+                              Replicas pins the canary to a fixed number of pods at each analysis rung,
+                              regardless of its traffic weight. The combined fleet must have room for
+                              these pods and at least one primary pod.
                             format: int32
                             minimum: 1
                             type: integer
@@ -2172,13 +2173,72 @@ spec:
                         description: TrafficRouting selects how traffic is divided
                           between the variants.
                         properties:
+                          gatewayAPI:
+                            description: GatewayAPI configures the parent and hostnames
+                              of the managed HTTPRoute.
+                            properties:
+                              gatewayRef:
+                                description: GatewayRef identifies the platform-managed
+                                  Gateway.
+                                properties:
+                                  name:
+                                    description: Name is the Gateway name.
+                                    maxLength: 253
+                                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                    type: string
+                                  namespace:
+                                    description: |-
+                                      Namespace is the Gateway namespace. It defaults to the ModelDeployment
+                                      namespace. Cross-namespace attachment requires the Gateway listener to
+                                      permit routes from the ModelDeployment namespace.
+                                    maxLength: 63
+                                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                              handoffSurgeReplicas:
+                                default: 1
+                                description: |-
+                                  HandoffSurgeReplicas limits the additional pods allowed during the
+                                  promotion or rollback handoff. Zero requires all handoff steps to fit
+                                  within steady capacity.
+                                format: int32
+                                maximum: 100
+                                minimum: 0
+                                type: integer
+                              hostnames:
+                                description: |-
+                                  Hostnames match the HTTP Host header. When omitted, the chosen listener
+                                  controls the hostnames. Use a dedicated listener or hostname per route.
+                                items:
+                                  maxLength: 253
+                                  pattern: ^(\*\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                  type: string
+                                maxItems: 16
+                                type: array
+                                x-kubernetes-list-type: set
+                              sectionName:
+                                description: |-
+                                  SectionName selects a Gateway listener by name. When omitted, the route
+                                  can attach to any compatible listener that allows it.
+                                maxLength: 253
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                type: string
+                            required:
+                            - gatewayRef
+                            type: object
                           mode:
                             default: Replica
                             description: Mode selects the splitting mechanism.
                             enum:
                             - Replica
+                            - GatewayAPI
                             type: string
                         type: object
+                        x-kubernetes-validations:
+                        - message: gatewayAPI must be set exactly when mode is GatewayAPI
+                          rule: (self.mode == 'GatewayAPI') == has(self.gatewayAPI)
                     type: object
                     x-kubernetes-validations:
                     - message: set at most one of stepWeight and stepWeights
@@ -2529,12 +2589,13 @@ spec:
                     type: integer
                   currentWeight:
                     description: |-
-                      CurrentWeight is the configured replica share after quantisation.
+                      CurrentWeight is the configured canary share. In GatewayAPI mode it is
+                      the weight last acknowledged by the Gateway. In Replica mode it is the
+                      quantized share of desired replicas.
 
                       Reported separately from DesiredWeight because replica-based splitting
-                      cannot configure 20% with 3 pods: the nearest share is 33%. This field is
-                      derived from desired replica counts, not measured request distribution;
-                      connection reuse can make observed traffic differ from the pod ratio.
+                      cannot configure 20% with 3 pods: the nearest share is 33%. ObservedWeight
+                      reports measured request distribution when evidence is available.
                     format: int32
                     type: integer
                   desiredWeight:
@@ -2561,6 +2622,130 @@ spec:
                       Recording the rejection makes a rollback STICK until a human changes the
                       spec, which is exactly the semantics people expect from one.
                     type: string
+                  gateway:
+                    description: |-
+                      Gateway records route acknowledgement, capacity, and any in-flight
+                      promotion or rollback handoff.
+                    properties:
+                      canaryReplicas:
+                        description: CanaryReplicas is the desired candidate capacity.
+                        format: int32
+                        type: integer
+                      config:
+                        description: |-
+                          Config preserves the active route attachment across spec edits and
+                          controller restarts while a handoff is in progress.
+                        properties:
+                          gatewayRef:
+                            description: GatewayRef identifies the platform-managed
+                              Gateway.
+                            properties:
+                              name:
+                                description: Name is the Gateway name.
+                                maxLength: 253
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                type: string
+                              namespace:
+                                description: |-
+                                  Namespace is the Gateway namespace. It defaults to the ModelDeployment
+                                  namespace. Cross-namespace attachment requires the Gateway listener to
+                                  permit routes from the ModelDeployment namespace.
+                                maxLength: 63
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          handoffSurgeReplicas:
+                            default: 1
+                            description: |-
+                              HandoffSurgeReplicas limits the additional pods allowed during the
+                              promotion or rollback handoff. Zero requires all handoff steps to fit
+                              within steady capacity.
+                            format: int32
+                            maximum: 100
+                            minimum: 0
+                            type: integer
+                          hostnames:
+                            description: |-
+                              Hostnames match the HTTP Host header. When omitted, the chosen listener
+                              controls the hostnames. Use a dedicated listener or hostname per route.
+                            items:
+                              maxLength: 253
+                              pattern: ^(\*\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                            maxItems: 16
+                            type: array
+                            x-kubernetes-list-type: set
+                          sectionName:
+                            description: |-
+                              SectionName selects a Gateway listener by name. When omitted, the route
+                              can attach to any compatible listener that allows it.
+                            maxLength: 253
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                        required:
+                        - gatewayRef
+                        type: object
+                      drainUntil:
+                        description: |-
+                          DrainUntil is the earliest cleanup time after the Gateway stops sending
+                          new requests to a backend.
+                        format: date-time
+                        type: string
+                      primaryReadyReplicas:
+                        description: |-
+                          PrimaryReadyReplicas is the observed ready primary capacity. The
+                          candidate's ready capacity is reported in status.canary.readyReplicas.
+                        format: int32
+                        type: integer
+                      primaryReplicas:
+                        description: PrimaryReplicas is the desired primary capacity.
+                        format: int32
+                        type: integer
+                      routeGeneration:
+                        description: RouteGeneration identifies the HTTPRoute generation
+                          being observed.
+                        format: int64
+                        type: integer
+                      routeReady:
+                        description: |-
+                          RouteReady means the intended Gateway has accepted and resolved the
+                          desired route generation and its listener is programmed.
+                        type: boolean
+                      routeUID:
+                        description: RouteUID identifies the HTTPRoute being observed.
+                        type: string
+                      stage:
+                        description: |-
+                          Stage is the current handoff stage. It is empty during regular analysis
+                          and steady serving.
+                        type: string
+                      surgeReplicas:
+                        description: SurgeReplicas is the desired capacity in excess
+                          of the steady target.
+                        format: int32
+                        type: integer
+                      totalReplicas:
+                        description: |-
+                          TotalReplicas is the steady replica target. This value is fixed during
+                          a handoff.
+                        format: int32
+                        type: integer
+                      weight:
+                        description: Weight is the requested HTTPRoute weight for
+                          the candidate.
+                        format: int32
+                        type: integer
+                    required:
+                    - canaryReplicas
+                    - primaryReadyReplicas
+                    - primaryReplicas
+                    - routeReady
+                    - surgeReplicas
+                    - totalReplicas
+                    - weight
+                    type: object
                   lastAnalysisTime:
                     description: |-
                       LastAnalysisTime is when the last round ran. It is what the interval is
@@ -2621,6 +2806,16 @@ spec:
                           being observed.
                         format: int64
                         type: integer
+                      routeGeneration:
+                        description: |-
+                          RouteGeneration binds GatewayAPI evidence to the acknowledged HTTPRoute
+                          generation for this rung.
+                        format: int64
+                        type: integer
+                      routeUID:
+                        description: RouteUID distinguishes a deleted and recreated
+                          HTTPRoute.
+                        type: string
                       step:
                         description: Step is the rung index associated with this readiness
                           observation.

@@ -423,21 +423,24 @@ func startupFailureThreshold(md *inferencev1alpha1.ModelDeployment) int32 {
 	return threshold
 }
 
-// buildService renders the Service that fronts every variant.
+// buildService renders the direct serving Service. Gateway clients enter
+// through the route, so direct access only selects the primary variant.
 func buildService(md *inferencev1alpha1.ModelDeployment) *corev1ac.ServiceApplyConfiguration {
 	port := md.Spec.Serving.Port
 	if port == 0 {
 		port = naming.ServicePort
 	}
 
+	selector := naming.ServiceSelector(md.Name)
+	if gatewayRoutingEnabled(md) {
+		selector = naming.VariantServiceSelector(md.Name, inferencev1alpha1.VariantPrimary)
+	}
 	return corev1ac.Service(naming.Service(md.Name), md.Namespace).
 		WithLabels(naming.CommonLabels(md.Name)).
 		WithOwnerReferences(ownerReference(md)).
 		WithSpec(corev1ac.ServiceSpec().
 			WithType(corev1.ServiceTypeClusterIP).
-			// Spans every variant, so one endpoint serves both sides of a
-			// canary.
-			WithSelector(naming.ServiceSelector(md.Name)).
+			WithSelector(selector).
 			WithPorts(corev1ac.ServicePort().
 				WithName(naming.PortNameHTTP).
 				WithPort(port).
