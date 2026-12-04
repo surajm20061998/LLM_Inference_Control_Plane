@@ -216,9 +216,22 @@ spec:
                   promtool query instant http://localhost:9090 "$1"
               }
 
+              # Ready pods may not have been scraped yet, and recording rules
+              # run on their own interval. Share one budget across all queries.
+              series_deadline=$((SECONDS + 90))
               assert_scoped_series() {
-                local metric=$1 namespace=$2 deployment=$3 output
-                output=$(prom_query "count by (namespace,model_deployment,model) (${metric}{namespace=\"${namespace}\",model_deployment=\"${deployment}\",model=\"shared-stub-model\"})")
+                local metric=$1 namespace=$2 deployment=$3 query output
+                query="count by (namespace,model_deployment,model) (${metric}{namespace=\"${namespace}\",model_deployment=\"${deployment}\",model=\"shared-stub-model\"})"
+                while :; do
+                  output=$(prom_query "${query}") || return "$?"
+                  [[ -z "${output}" ]] || break
+                  if (( SECONDS >= series_deadline )); then
+                    printf 'Timed out waiting for %s in namespace=%s model_deployment=%s\n' \
+                      "${metric}" "${namespace}" "${deployment}" >&2
+                    return 1
+                  fi
+                  sleep 2
+                done
                 printf '%s\n' "${output}" >&2
                 test "$(grep -c '=>' <<< "${output}")" = "1"
                 grep -q "namespace=\"${namespace}\"" <<< "${output}"
