@@ -98,11 +98,14 @@ type BuildResult struct {
 	// the shared model volume mount.
 	Container corev1.Container
 
-	// HealthPath is the HTTP path that reports engine readiness, e.g.
-	// "/health". Probes are constructed by the controller, not here: their
-	// timings come from ServingSpec and their shape is uniform across engines,
-	// so only the path varies.
+	// HealthPath is the readiness endpoint, also used by the shim to check
+	// whether it can forward inference traffic.
 	HealthPath string
+
+	// StartupPath and LivenessPath fall back to HealthPath when omitted.
+	// Profiles can choose a cheap liveness probe when readiness runs inference.
+	StartupPath  string
+	LivenessPath string
 }
 
 // Profile builds the engine-specific parts of a serving pod.

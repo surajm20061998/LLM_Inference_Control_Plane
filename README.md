@@ -257,6 +257,12 @@ OCI delivery copies the file from a versioned image. Hugging Face delivery downl
 
 Use a new path for new weights and retain old paths for rollback. The operator mounts the claim read-only and leaves its lifecycle to you. Make sure the serving user can read the file and that the storage driver's access mode allows stable and canary pods to mount it wherever they are scheduled.
 
+## Pod placement and runtime storage
+
+Use `spec.placement` to select nodes, configure affinity and tolerations, spread a serving fleet across topology domains, or reference an existing PriorityClass or RuntimeClass. A topology spread rule counts the primary and canary pods of the same `ModelDeployment` within its namespace. To schedule an NVIDIA GPU request, set `spec.engine.resources.limits.nvidia.com/gpu` to a whole number on a cluster with the device plugin. If you also supply an explicit request, it must equal the limit. [Kubernetes GPU scheduling](https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/)
+
+`spec.serving.runtime` can add size-limited scratch volumes at `/tmp`, `/cache`, and `/dev/shm` using `tmpSizeLimit`, `cacheSizeLimit`, and `sharedMemorySizeLimit`. Only the engine receives these mounts. `/dev/shm` is memory-backed and its contents count against memory usage. Placement and runtime settings roll forward and back with the workload revision. [Kubernetes emptyDir volumes](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir), [revision format](docs/adr/0008-versioned-workload-revisions.md)
+
 ## Five-minute quick start
 
 The fastest path uses the deterministic fake engine. It exercises the real llama.cpp profile, generated workloads, native shim, Service, status, and request path without downloading a model.
@@ -367,7 +373,7 @@ LLMCP is an early `v1alpha1` project. Its current boundary is explicit:
 | Stream throughput | **Implemented:** content-chunk rate and explicit server-reported output-token rate with a configurable usage-sample floor. Missing usage is not estimated. Deprecated `output_tokens`/TPOT series retain their original chunk-based approximation for compatibility only. |
 | Rollback history | **Implemented:** v2 workload snapshots freeze effective engine/shim images, startup timeout, and derived runtime defaults; legacy identities are adopted only from matching stored and live evidence. Active pre-migration telemetry is held for an explicit abort rather than silently restarted. |
 | Autoscaling | Minimum one replica. Scale-to-zero needs an always-available activation/request layer and is not implemented. |
-| Workload placement | Generic resource requests/limits are supported; first-class GPU scheduling, affinity, tolerations, and topology controls are not. |
+| Workload placement | Per-revision node selectors, affinity, tolerations, topology spread, PriorityClass and RuntimeClass. NVIDIA GPU quantities are validated and passed to Kubernetes. |
 | Prometheus access | Address and timeout are supported; authenticated and custom-TLS providers are not. |
 
 The researched implementation sequence is maintained in [`improvement_plan.md`](improvement_plan.md). Planned features are intentionally not presented as current product behavior.

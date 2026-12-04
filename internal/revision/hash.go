@@ -64,7 +64,7 @@ import (
 //
 // The legacy format included Serving.Port and omitted StartupTimeout. That
 // classification was incorrect: Port changes the stable Service, while
-// StartupTimeout changes each Pod's probe. workloadV2 fixes the boundary
+// StartupTimeout changes each Pod's probe. The versioned workload fixes the boundary
 // without reinterpreting these old bytes.
 //
 // This legacy wire type is frozen. Changing it would make old history
@@ -122,32 +122,36 @@ const (
 	// PayloadVersionV2 is the first explicitly versioned revision format. The
 	// original payload had no version field and remains decodable as legacy v1.
 	PayloadVersionV2 = "v2"
+
+	// PayloadVersionV3 records pod placement and writable runtime mounts.
+	// Workloads without these settings retain their v2 identity.
+	PayloadVersionV3 = "v3"
 )
 
-// workloadV2 is the effective, pod-template-affecting configuration recorded
-// by the current controller. The caller resolves API and operator defaults
-// before constructing it, so a later controller can render the same workload
-// even when its compiled-in defaults have changed.
+// versionedWorkload records effective pod-template fields. Fields introduced
+// in v3 are omitted for v2 so its existing byte order and identity are stable.
 //
 // Serving.Port is intentionally absent: it changes the stable Service, not a
 // serving Pod. StartupTimeout is present because it changes the startup probe.
-type workloadV2 struct {
-	Model   inferencev1alpha1.ModelSpec  `json:"model"`
-	Engine  inferencev1alpha1.EngineSpec `json:"engine"`
-	Serving workloadServingV2            `json:"serving"`
+type versionedWorkload struct {
+	Model     inferencev1alpha1.ModelSpec      `json:"model"`
+	Engine    inferencev1alpha1.EngineSpec     `json:"engine"`
+	Serving   versionedServing                 `json:"serving"`
+	Placement *inferencev1alpha1.PlacementSpec `json:"placement,omitempty"`
 }
 
-type workloadServingV2 struct {
-	StartupTimeout *metav1.Duration           `json:"startupTimeout"`
-	Shim           inferencev1alpha1.ShimSpec `json:"shim"`
+type versionedServing struct {
+	StartupTimeout *metav1.Duration                      `json:"startupTimeout"`
+	Shim           inferencev1alpha1.ShimSpec            `json:"shim"`
+	Runtime        *inferencev1alpha1.ServingRuntimeSpec `json:"runtime,omitempty"`
 }
 
 // versionedPayload is the durable ControllerRevision wire format. Version is
 // part of the hashed bytes, preventing a future decoder from confusing two
 // schemas that happen to contain similar fields.
 type versionedPayload struct {
-	Version  string     `json:"version"`
-	Workload workloadV2 `json:"workload"`
+	Version  string            `json:"version"`
+	Workload versionedWorkload `json:"workload"`
 }
 
 // Snapshot couples the immutable bytes stored in ControllerRevision with the
@@ -167,8 +171,8 @@ type Decoded struct {
 // Legacy reports whether this revision predates the versioned envelope.
 func (d Decoded) Legacy() bool { return d.Version == "" }
 
-// NewSnapshot encodes an already-resolved workload using the current payload
-// version and hashes the exact stored bytes.
+// NewSnapshot encodes an already-resolved workload using the oldest payload
+// version that can represent it and hashes the exact stored bytes.
 func NewSnapshot(spec *inferencev1alpha1.ModelDeploymentSpec) (Snapshot, error) {
 	if spec == nil {
 		return Snapshot{}, fmt.Errorf("revision: cannot snapshot a nil effective workload")
@@ -178,18 +182,23 @@ func NewSnapshot(spec *inferencev1alpha1.ModelDeploymentSpec) (Snapshot, error) 
 	}
 	payload := versionedPayload{
 		Version: PayloadVersionV2,
-		Workload: workloadV2{
-			Model:  spec.Model,
-			Engine: spec.Engine,
-			Serving: workloadServingV2{
+		Workload: versionedWorkload{
+			Model:     spec.Model,
+			Engine:    spec.Engine,
+			Placement: spec.Placement,
+			Serving: versionedServing{
 				StartupTimeout: spec.Serving.StartupTimeout,
 				Shim:           spec.Serving.Shim,
+				Runtime:        spec.Serving.Runtime,
 			},
 		},
 	}
+	if spec.Placement != nil || spec.Serving.Runtime != nil {
+		payload.Version = PayloadVersionV3
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("revision: encoding %s payload: %w", PayloadVersionV2, err)
+		return Snapshot{}, fmt.Errorf("revision: encoding %s payload: %w", payload.Version, err)
 	}
 	return Snapshot{Revision: hashBytes(raw), Raw: raw}, nil
 }
@@ -228,9 +237,7 @@ func validateEffectiveSpec(spec *inferencev1alpha1.ModelDeploymentSpec) error {
 	return nil
 }
 
-// Decode reads both the current envelope and the original unversioned
-// revisionInput. Unknown versions fail closed instead of being interpreted as
-// the latest schema.
+// Decode reads the supported envelopes and the original unversioned input.
 func Decode(raw []byte) (Decoded, error) {
 	if len(raw) == 0 {
 		return Decoded{}, fmt.Errorf("revision: empty payload")
@@ -255,19 +262,24 @@ func Decode(raw []byte) (Decoded, error) {
 			},
 		}}, nil
 	}
-	if header.Version != PayloadVersionV2 {
+	if header.Version != PayloadVersionV2 && header.Version != PayloadVersionV3 {
 		return Decoded{}, fmt.Errorf("revision: unsupported payload version %q", header.Version)
 	}
 	var payload versionedPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return Decoded{}, fmt.Errorf("revision: decoding %s payload: %w", PayloadVersionV2, err)
+		return Decoded{}, fmt.Errorf("revision: decoding %s payload: %w", header.Version, err)
+	}
+	if payload.Version == PayloadVersionV2 && (payload.Workload.Placement != nil || payload.Workload.Serving.Runtime != nil) {
+		return Decoded{}, fmt.Errorf("revision: v2 payload cannot contain placement or runtime mounts")
 	}
 	return Decoded{Version: payload.Version, Spec: inferencev1alpha1.ModelDeploymentSpec{
-		Model:  payload.Workload.Model,
-		Engine: payload.Workload.Engine,
+		Model:     payload.Workload.Model,
+		Engine:    payload.Workload.Engine,
+		Placement: payload.Workload.Placement,
 		Serving: inferencev1alpha1.ServingSpec{
 			StartupTimeout: payload.Workload.Serving.StartupTimeout,
 			Shim:           payload.Workload.Serving.Shim,
+			Runtime:        payload.Workload.Serving.Runtime,
 		},
 	}}, nil
 }

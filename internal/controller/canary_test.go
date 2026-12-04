@@ -26,10 +26,12 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	testingclock "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	inferencev1alpha1 "github.com/surajm20061998/LLM_Inference_Control_Plane/api/v1alpha1"
@@ -55,6 +57,8 @@ func (p directoryProfileFixture) Build(bc engine.BuildContext) (engine.BuildResu
 	built.Container.Command = []string{"directory-server"}
 	built.Container.Args = []string{"--model-dir", bc.ModelPath}
 	built.HealthPath = "/directory-ready"
+	built.StartupPath = "/directory-loaded"
+	built.LivenessPath = "/directory-live"
 	return built, nil
 }
 
@@ -91,7 +95,9 @@ var _ = Describe("Per-revision engine selection", func() {
 			Expect(pod.Containers[0].Image).To(Equal(stable.Spec.Engine.Image))
 			Expect(pod.Containers[0].Command).To(Equal([]string{"directory-server"}))
 			Expect(pod.Containers[0].Args).To(Equal([]string{"--model-dir", "/models/snapshots/stable"}))
+			Expect(pod.Containers[0].StartupProbe.HTTPGet.Path).To(Equal("/directory-loaded"))
 			Expect(pod.Containers[0].ReadinessProbe.HTTPGet.Path).To(Equal("/directory-ready"))
+			Expect(pod.Containers[0].LivenessProbe.HTTPGet.Path).To(Equal("/directory-live"))
 			Expect(pod.InitContainers).To(HaveLen(1))
 			Expect(pod.InitContainers[0].Args).To(ContainElement("--health-path=/directory-ready"))
 			Expect(pod.Volumes[0].PersistentVolumeClaim.ClaimName).To(Equal(fixtureModelClaim))
@@ -117,6 +123,43 @@ var _ = Describe("Per-revision engine selection", func() {
 		Expect(h.canaryExists()).To(BeFalse())
 		Expect(mdtGet(h.mdKey).Status.Phase).To(Equal(inferencev1alpha1.PhaseRollingBack))
 		assertStable()
+	})
+
+	It("rolls back placement and shared-memory changes from v3 revision history", func() {
+		h := newCanaryHarness()
+		const poolKey = "node-pool"
+		h.establishBaseline(func(md *inferencev1alpha1.ModelDeployment) {
+			md.Spec.Placement = &inferencev1alpha1.PlacementSpec{NodeSelector: map[string]string{poolKey: "cpu-a"}}
+			md.Spec.Serving.Runtime = &inferencev1alpha1.ServingRuntimeSpec{SharedMemorySizeLimit: ptr.To(resource.MustParse("16Mi"))}
+		})
+		before := mdtGet(h.mdKey)
+		helpers.WithCanary()(before)
+		before.Spec.Placement.NodeSelector[poolKey] = "cpu-b"
+		before.Spec.Serving.Runtime.SharedMemorySizeLimit = ptr.To(resource.MustParse("32Mi"))
+		Expect(k8sClient.Update(ctx, before)).To(Succeed())
+
+		assertPod := func(key types.NamespacedName, pool, shm string) {
+			GinkgoHelper()
+			pod := mdtGetDeployment(key).Spec.Template.Spec
+			Expect(pod.NodeSelector).To(HaveKeyWithValue(poolKey, pool))
+			Expect(pod.Volumes).To(HaveLen(2))
+			Expect(pod.Volumes[1].EmptyDir.Medium).To(Equal(corev1.StorageMediumMemory))
+			Expect(pod.Volumes[1].EmptyDir.SizeLimit.String()).To(Equal(shm))
+		}
+		h.reconcile()
+		assertPod(h.primaryKey, "cpu-a", "16Mi")
+		assertPod(h.canaryKey, "cpu-b", "32Mi")
+
+		latest := mdtGet(h.mdKey)
+		latest.Annotations = map[string]string{naming.AnnoAbort: annotationEnabled}
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+		// Resolve and render the stored workload from a fresh reconciler.
+		restarted := mdtNewReconciler()
+		restarted.Discovery = proberWith(false)
+		mdtReconcile(restarted, h.mdKey)
+		Expect(h.canaryExists()).To(BeFalse())
+		Expect(mdtGet(h.mdKey).Status.Phase).To(Equal(inferencev1alpha1.PhaseRollingBack))
+		assertPod(h.primaryKey, "cpu-a", "16Mi")
 	})
 })
 

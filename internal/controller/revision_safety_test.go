@@ -144,6 +144,9 @@ func TestVersionedRevisionFreezesDefaultsAndRestoresOnlyWorkload(t *testing.T) {
 	md.Spec.Engine.Image = candidateEngineImage
 	md.Spec.Serving.Shim.Image = "shim:candidate"
 	md.Spec.Serving.Port = 9090
+	md.Spec.Placement = &inferencev1alpha1.PlacementSpec{NodeSelector: map[string]string{"pool": "candidate"}}
+	sharedMemory := resource.MustParse("64Mi")
+	md.Spec.Serving.Runtime = &inferencev1alpha1.ServingRuntimeSpec{SharedMemorySizeLimit: &sharedMemory}
 	wantReplicas := int32(6)
 	md.Spec.Replicas = &wantReplicas
 	got, err := r.specForRevision(context.Background(), md, "candidate", snapshot.Revision)
@@ -162,6 +165,9 @@ func TestVersionedRevisionFreezesDefaultsAndRestoresOnlyWorkload(t *testing.T) {
 	if got.Engine.Threads == nil || *got.Engine.Threads != 1 {
 		t.Errorf("threads = %v, want resolved 1", got.Engine.Threads)
 	}
+	if got.Placement != nil || got.Serving.Runtime != nil {
+		t.Errorf("v2 rollback carried runtime settings from the live target: %#v, %#v", got.Placement, got.Serving.Runtime)
+	}
 	if got.Serving.Port != 9090 {
 		t.Errorf("Service port = %d, want current 9090", got.Serving.Port)
 	}
@@ -173,6 +179,8 @@ func TestVersionedRevisionFreezesDefaultsAndRestoresOnlyWorkload(t *testing.T) {
 func TestResolvedRevisionSpecDoesNotMutateInformerObject(t *testing.T) {
 	_, md := revisionSafetyReconciler(t)
 	md.Spec.Engine = inferencev1alpha1.EngineSpec{Type: inferencev1alpha1.EngineLlamaCPP}
+	md.Spec.Placement = &inferencev1alpha1.PlacementSpec{NodeSelector: map[string]string{}}
+	md.Spec.Serving.Runtime = &inferencev1alpha1.ServingRuntimeSpec{}
 	before := md.DeepCopy()
 	profile, err := engine.Get(md.Spec.Engine.Type)
 	if err != nil {
@@ -182,6 +190,9 @@ func TestResolvedRevisionSpecDoesNotMutateInformerObject(t *testing.T) {
 	got := resolvedRevisionSpec(md, profile, renderOptions{})
 	if !reflect.DeepEqual(md, before) {
 		t.Fatal("resolvedRevisionSpec mutated its informer object")
+	}
+	if got.Placement != nil || got.Serving.Runtime != nil {
+		t.Fatalf("empty settings must resolve to an unchanged workload: %#v, %#v", got.Placement, got.Serving.Runtime)
 	}
 	if got.Engine.Image == "" || got.Serving.Shim.Image == "" || got.Serving.StartupTimeout == nil {
 		t.Fatalf("resolved defaults are incomplete: %#v", got)

@@ -17,6 +17,7 @@ limitations under the License.
 package revision
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -263,6 +265,11 @@ func TestVersionedSnapshotUsesWorkloadIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Captured from the pre-placement controller at b10e065.
+	const wantSHA256 = "6787f477d1ae3f6b17db4127d37d4c1c28c794c113e34a3c9194f8772b7c26e5"
+	if got := fmt.Sprintf("%x", sha256.Sum256(baseline.Raw)); got != wantSHA256 || baseline.Revision != "5f96bf56f4" {
+		t.Fatalf("placement-free v2 payload changed: revision=%s SHA-256=%s", baseline.Revision, got)
+	}
 
 	assertSame := func(name string, mutate func(*inferencev1alpha1.ModelDeploymentSpec)) {
 		t.Helper()
@@ -303,6 +310,42 @@ func TestVersionedSnapshotUsesWorkloadIdentity(t *testing.T) {
 	})
 	assertDifferent("engine image", func(s *inferencev1alpha1.ModelDeploymentSpec) { s.Engine.Image = "engine:v2" })
 	assertDifferent("shim image", func(s *inferencev1alpha1.ModelDeploymentSpec) { s.Serving.Shim.Image = "shim:v2" })
+}
+
+func TestV3SnapshotsRoundTripPlacementAndRuntime(t *testing.T) {
+	t.Parallel()
+	base := versionedSpec()
+	base.Placement = &inferencev1alpha1.PlacementSpec{NodeSelector: map[string]string{"node-pool": "a"}}
+	base.Serving.Runtime = &inferencev1alpha1.ServingRuntimeSpec{SharedMemorySizeLimit: ptrTo(resource.MustParse("128Mi"))}
+	snapshot, err := NewSnapshot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Decode(snapshot.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Version != PayloadVersionV3 || !apiequality.Semantic.DeepEqual(decoded.Spec.Placement, base.Placement) ||
+		!apiequality.Semantic.DeepEqual(decoded.Spec.Serving.Runtime, base.Serving.Runtime) {
+		t.Fatalf("runtime and placement did not round-trip in v3: %#v", decoded)
+	}
+	for _, mutate := range []func(*inferencev1alpha1.ModelDeploymentSpec){
+		func(s *inferencev1alpha1.ModelDeploymentSpec) { s.Placement.NodeSelector["node-pool"] = "b" },
+		func(s *inferencev1alpha1.ModelDeploymentSpec) {
+			s.Serving.Runtime.SharedMemorySizeLimit = ptrTo(resource.MustParse("256Mi"))
+		},
+	} {
+		changed := base.DeepCopy()
+		mutate(changed)
+		updated, err := NewSnapshot(changed)
+		if err != nil || updated.Revision == snapshot.Revision {
+			t.Fatalf("pod scheduling or runtime update did not produce a new revision: %v", err)
+		}
+	}
+	bad := strings.Replace(string(snapshot.Raw), `"version":"v3"`, `"version":"v2"`, 1)
+	if _, err := Decode([]byte(bad)); err == nil {
+		t.Fatal("accepted v3 settings in a v2 revision")
+	}
 }
 
 func TestDecodeSupportsLegacyAndRejectsUnknownVersions(t *testing.T) {

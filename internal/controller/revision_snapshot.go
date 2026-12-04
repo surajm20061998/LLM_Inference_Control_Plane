@@ -54,6 +54,12 @@ func resolvedRevisionSpec(
 	opts renderOptions,
 ) inferencev1alpha1.ModelDeploymentSpec {
 	resolved := *md.Spec.DeepCopy()
+	if apiequality.Semantic.DeepEqual(resolved.Placement, &inferencev1alpha1.PlacementSpec{}) {
+		resolved.Placement = nil
+	}
+	if apiequality.Semantic.DeepEqual(resolved.Serving.Runtime, &inferencev1alpha1.ServingRuntimeSpec{}) {
+		resolved.Serving.Runtime = nil
+	}
 
 	if image := resolved.Model.Source.Image; image != nil {
 		if image.Path == "" {
@@ -108,7 +114,7 @@ func resolvedRevisionSpec(
 
 // mergeWorkloadSpec overlays a stored workload on the live policy. Replicas,
 // rollout, autoscaling, observability, and the current Service port remain live
-// for v2 because none defines a serving Pod. Legacy payloads historically
+// for versioned payloads because none defines a serving Pod. Legacy payloads historically
 // treated the Service port as revision data, so their decoder preserves it
 // until the one-time migration has completed.
 func mergeWorkloadSpec(
@@ -119,8 +125,10 @@ func mergeWorkloadSpec(
 	merged := *live.DeepCopy()
 	merged.Model = *workload.Model.DeepCopy()
 	merged.Engine = *workload.Engine.DeepCopy()
+	merged.Placement = workload.Placement.DeepCopy()
 	merged.Serving.StartupTimeout = workload.Serving.StartupTimeout.DeepCopy()
 	merged.Serving.Shim = *workload.Serving.Shim.DeepCopy()
+	merged.Serving.Runtime = workload.Serving.Runtime.DeepCopy()
 	if legacy {
 		merged.Serving.Port = workload.Serving.Port
 	}
@@ -139,9 +147,9 @@ type legacyMigrationReference struct {
 }
 
 // targetRevisionForMigration chooses the identity the rollout state machine
-// sees during the one-time legacy-to-v2 transition.
+// sees during the transition from legacy to versioned history.
 //
-// The default answer is always the current v2 identity. A legacy identity is
+// The default answer is always the versioned target. A legacy identity is
 // adopted only when all evidence lines up:
 //   - status and the live Deployment name the same stored ControllerRevision;
 //   - the stored bytes are the canonical bytes for that legacy identity;
@@ -156,12 +164,12 @@ func (r *ModelDeploymentReconciler) targetRevisionForMigration(
 	md *inferencev1alpha1.ModelDeployment,
 	prof engine.Profile,
 	resolved inferencev1alpha1.ModelDeploymentSpec,
-	v2Revision string,
+	targetRevision string,
 	primary, canary *appsv1.Deployment,
 ) (string, bool, bool, error) {
 	ref, ok := legacyReferenceFrom(md, primary, canary)
-	if !ok || ref.revision == "" || ref.revision == v2Revision {
-		return v2Revision, false, false, nil
+	if !ok || ref.revision == "" || ref.revision == targetRevision {
+		return targetRevision, false, false, nil
 	}
 
 	if r.revisions == nil {
@@ -170,7 +178,7 @@ func (r *ModelDeploymentReconciler) targetRevisionForMigration(
 	cr, err := r.revisions.Get(ctx, md, ref.revision)
 	if apierrors.IsNotFound(err) {
 		return "", false, false, fmt.Errorf(
-			"persisted rollout identity %s has no ControllerRevision; refusing to infer whether the v2 hash is only a schema change: %w",
+			"persisted rollout identity %s has no ControllerRevision; refusing to infer whether the target hash is only a schema change: %w",
 			ref.revision, err)
 	}
 	if err != nil {
@@ -182,9 +190,8 @@ func (r *ModelDeploymentReconciler) targetRevisionForMigration(
 		return "", false, false, fmt.Errorf("decoding persisted rollout identity %s: %w", ref.revision, err)
 	}
 	if !stored.Legacy() {
-		// The prior target already uses a versioned identity. A different v2
-		// hash is therefore a real workload change, not a schema migration.
-		return v2Revision, false, false, nil
+		// The prior target is versioned. A changed hash is a workload change.
+		return targetRevision, false, false, nil
 	}
 
 	canonical, err := revision.Encode(&stored.Spec)
@@ -197,10 +204,10 @@ func (r *ModelDeploymentReconciler) targetRevisionForMigration(
 			ref.revision)
 	}
 
-	if !legacyRecordedWorkloadEqual(md.Spec, stored.Spec) {
-		// A user-authored workload field changed. It is a real candidate and
-		// must use the v2 identity so all effective values are frozen.
-		return v2Revision, false, false, nil
+	if !legacyRecordedWorkloadEqual(md.Spec, stored.Spec) || resolved.Placement != nil || resolved.Serving.Runtime != nil {
+		// A user-authored workload field changed. Placement and runtime mounts
+		// never existed in legacy history, including sticky rejected revisions.
+		return targetRevision, false, false, nil
 	}
 
 	if ref.noRender {
@@ -235,9 +242,9 @@ func (r *ModelDeploymentReconciler) targetRevisionForMigration(
 	if match == workloadDifferent {
 		// The live Pod is authoritative evidence that effective runtime
 		// configuration changed (for example an explicitly changed startup
-		// timeout or a different operator-provided image). Use a controlled v2
+		// timeout or a different operator-provided image). Use a controlled
 		// candidate rather than relabeling that change as the old revision.
-		return v2Revision, false, false, nil
+		return targetRevision, false, false, nil
 	}
 
 	// A steady deployment may refresh its telemetry producer without turning

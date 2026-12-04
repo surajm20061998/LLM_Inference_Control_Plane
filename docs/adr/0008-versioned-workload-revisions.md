@@ -19,7 +19,8 @@ make rollback history unreachable.
 
 ## Decision
 
-New records use a `v2` envelope whose version is included in the hashed bytes:
+Workloads without placement or runtime mounts use the `v2` envelope. The version
+is included in the hashed bytes.
 
 ```json
 {
@@ -45,13 +46,14 @@ rejects an explicit payload under a different identifier.
 
 The workload/policy boundary is:
 
-| Field family | V2 workload identity | Reason |
+| Field family | Workload identity | Reason |
 |---|---:|---|
 | Model name and source | Yes | Changes the artifact, mount or served identity in the Pod. |
 | Engine type, effective image, args, env, credentials and resources | Yes | Changes the engine container or runtime. |
 | Effective engine threads/concurrency | Yes | Changes runtime capacity and shim queue calculation. |
 | Shim enabled, effective image, resources and log level | Yes | Changes the request-path sidecar. |
 | Serving startup timeout | Yes | Changes the engine startup probe. |
+| Pod placement and serving runtime mounts | Yes, in v3 | Changes where the pod can run and which directories are mounted. |
 | Serving port | No | Changes the stable Service only; engine and shim ports are controller-owned constants. |
 | Replicas and autoscaling | No | Capacity changes must not create workload revisions. |
 | Rollout, analysis and routing policy | No | These describe how to move between revisions. |
@@ -66,7 +68,7 @@ shim resources the old payload omitted.
 
 An equivalent steady workload keeps its legacy identity and refreshes the
 controller-owned telemetry arguments without fabricating a customer release. A
-genuine workload change receives a v2 identity and follows the configured rollout.
+genuine workload change receives a versioned identity and follows the configured rollout.
 If an active legacy canary still uses the pre-resource-scope telemetry shape, the
 controller leaves both Deployments and all rung evidence untouched, reports
 `MetricScopeReady=False` with reason `MetricsScopePending`, and waits without a
@@ -76,12 +78,21 @@ production decision. A rejected legacy target remains sticky after its candidate
 removed, so the format change cannot retry a known failure.
 
 If required history or live evidence is absent or contradictory, the controller
-fails closed instead of guessing. Once a v2 workload is recorded, later rollbacks
+fails closed instead of guessing. Once a versioned workload is recorded, later rollbacks
 use its frozen effective values.
 
 Unknown payload versions, empty or malformed data, missing referenced history, and
 payload/hash mismatches fail closed. They are not substituted with the live
 candidate specification.
+
+## Placement and runtime mounts
+
+Placement and runtime mounts are stored in `v3`. The controller keeps the exact
+v2 encoding when both are absent. When it restores a v2 revision, omitted settings
+restore the default scheduling and mount behavior even if the live target uses v3.
+A controller that predates v3 cannot read that history. Before downgrading, settle
+the deployment on a revision using the older format and ensure the older controller
+will not need a v3 revision to recover the workload.
 
 ## Consequences
 

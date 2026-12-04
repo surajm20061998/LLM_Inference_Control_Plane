@@ -179,6 +179,12 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if err := validateCanaryRouting(&md.Spec); err != nil {
 		return r.failTerminally(ctx, &md, err)
 	}
+	if err := validatePlacement(md.Spec.Placement); err != nil {
+		return r.failTerminally(ctx, &md, err)
+	}
+	if err := validatePodRuntime(&md.Spec); err != nil {
+		return r.failTerminally(ctx, &md, err)
+	}
 	prof, err := engine.Get(md.Spec.Engine.Type)
 	if err != nil {
 		return r.failTerminally(ctx, &md, err)

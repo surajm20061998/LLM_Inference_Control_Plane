@@ -312,7 +312,12 @@ func buildPodSpec(
 		MountPath: modelMountPath,
 		ReadOnly:  delivery.cacheDir == "",
 	})
-	withProbes(&engineContainer, built.HealthPath, md)
+	pod := corev1ac.PodSpec().WithVolumes(delivery.volume)
+	if err := applyPlacement(pod, md); err != nil {
+		return nil, err
+	}
+	applyRuntimeVolumes(pod, &engineContainer, md.Spec.Serving.Runtime)
+	withProbes(&engineContainer, built, md)
 
 	engineAC, err := applyConfigFrom[corev1ac.ContainerApplyConfiguration](engineContainer)
 	if err != nil {
@@ -335,7 +340,7 @@ func buildPodSpec(
 		initContainers = append(initContainers, shimAC)
 	}
 
-	return corev1ac.PodSpec().
+	return pod.
 		WithSecurityContext(corev1ac.PodSecurityContext().
 			WithRunAsNonRoot(true).
 			// RunAsUser/RunAsGroup must be set explicitly, not left to the
@@ -354,8 +359,7 @@ func buildPodSpec(
 			WithSeccompProfile(corev1ac.SeccompProfile().
 				WithType(corev1.SeccompProfileTypeRuntimeDefault))).
 		WithInitContainers(initContainers...).
-		WithContainers(engineAC).
-		WithVolumes(delivery.volume), nil
+		WithContainers(engineAC), nil
 }
 
 // withProbes attaches health probes to the engine container.
@@ -367,14 +371,17 @@ func buildPodSpec(
 // The startup probe suppresses both other probes until the engine reports ready
 // once, which is exactly what spec.serving.startupTimeout budgets for.
 //
-// llama.cpp's /health is genuinely correct here — it returns 503 while loading
-// and 200 only once the model is resident — so readiness needs no extra logic.
-func withProbes(c *corev1.Container, healthPath string, md *inferencev1alpha1.ModelDeployment) {
-	probe := func() *corev1.Probe {
+// For llama.cpp all three probes can use /health, which returns 503 while
+// loading and 200 once the model is resident.
+func withProbes(c *corev1.Container, built engine.BuildResult, md *inferencev1alpha1.ModelDeployment) {
+	probe := func(path string) *corev1.Probe {
+		if path == "" {
+			path = built.HealthPath
+		}
 		return &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
-					Path: healthPath,
+					Path: path,
 					Port: intstr.FromInt32(naming.EnginePort),
 				},
 			},
@@ -382,17 +389,17 @@ func withProbes(c *corev1.Container, healthPath string, md *inferencev1alpha1.Mo
 		}
 	}
 
-	startup := probe()
+	startup := probe(built.StartupPath)
 	startup.FailureThreshold = startupFailureThreshold(md)
 	c.StartupProbe = startup
 
-	readiness := probe()
+	readiness := probe(built.HealthPath)
 	readiness.FailureThreshold = 3
 	readiness.SuccessThreshold = 1
 	readiness.TimeoutSeconds = 3
 	c.ReadinessProbe = readiness
 
-	liveness := probe()
+	liveness := probe(built.LivenessPath)
 	// Deliberately slack: the startup probe has already proven the engine can
 	// serve, so liveness only needs to catch a genuinely wedged process. A
 	// tight threshold here would restart pods that are merely slow under load.

@@ -515,6 +515,7 @@ _Appears in:_
 | `model` _[ModelSpec](#modelspec)_ | Model identifies what to serve and where its weights come from. |  | Required: \{\} <br /> |
 | `engine` _[EngineSpec](#enginespec)_ | Engine selects and configures the inference server. |  | Required: \{\} <br /> |
 | `serving` _[ServingSpec](#servingspec)_ | Serving configures the network surface in front of the engine. |  | Optional: \{\} <br /> |
+| `placement` _[PlacementSpec](#placementspec)_ | Placement controls scheduling for serving pods and is recorded per revision. |  | Optional: \{\} <br /> |
 | `rollout` _[RolloutSpec](#rolloutspec)_ | Rollout controls how replacements are rolled out when the pod template<br />changes. |  | Optional: \{\} <br /> |
 | `observability` _[ObservabilitySpec](#observabilityspec)_ | Observability configures what the operator publishes for Prometheus and<br />Grafana to consume. |  | Optional: \{\} <br /> |
 | `autoscaling` _[AutoscalingSpec](#autoscalingspec)_ | Autoscaling configures the built-in autoscaler.<br />Nil means off, and something else owns .spec.replicas: a human with<br />`kubectl scale`, a GitOps commit, or an external HorizontalPodAutoscaler<br />writing through the /scale subresource. All three work without any<br />configuration here, which is why this is a pointer rather than a struct<br />with a defaulted `mode: Off`. |  | Optional: \{\} <br /> |
@@ -639,6 +640,28 @@ _Appears in:_
 | `RollingBack` | PhaseRollingBack means the canary failed and is being torn down.<br /> |
 | `Paused` | PhasePaused means the rollout is waiting for an operator to approve or<br />abort it. Nothing moves out of this phase without external input.<br /> |
 | `Degraded` | PhaseDegraded means the rollout failed or availability was lost.<br /> |
+
+
+#### PlacementSpec
+
+
+
+PlacementSpec configures how Kubernetes schedules a serving pod. An omitted
+field leaves the corresponding scheduling decision to Kubernetes.
+
+
+
+_Appears in:_
+- [ModelDeploymentSpec](#modeldeploymentspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `nodeSelector` _object (keys:string, values:string)_ | NodeSelector requires the given node labels. |  | MaxProperties: 32 <br />Optional: \{\} <br /> |
+| `affinity` _[Affinity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#affinity-v1-core)_ | Affinity contains native Kubernetes node and pod scheduling rules. |  | Optional: \{\} <br /> |
+| `tolerations` _[Toleration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#toleration-v1-core) array_ | Tolerations allow serving pods to schedule onto matching tainted nodes. |  | MaxItems: 32 <br />Optional: \{\} <br /> |
+| `topologySpreadConstraints` _[TopologySpreadSpec](#topologyspreadspec) array_ | TopologySpreadConstraints distribute serving pods across topology domains.<br />The operator limits each selector to this ModelDeployment in its namespace. |  | MaxItems: 8 <br />Optional: \{\} <br /> |
+| `priorityClassName` _string_ | PriorityClassName refers to an existing Kubernetes PriorityClass. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
+| `runtimeClassName` _string_ | RuntimeClassName refers to an existing Kubernetes RuntimeClass. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
 
 
 #### PrometheusRuleSpec
@@ -777,6 +800,26 @@ _Appears in:_
 | `scrapeEngineMetrics` _boolean_ | ScrapeEngineMetrics also scrapes the inference engine's own metrics<br />endpoint, in addition to the shim's. Defaults to true.<br />The two are not interchangeable and neither replaces the other. The<br />shim's llmcp_* metrics are the canonical SLIs: they mean the same thing<br />under any engine, and they are what analysis and alerting consume. The<br />engine's native metrics are DIAGNOSTICS — KV-cache occupancy, slot<br />counts, tokens per second as the engine itself counts them — which are<br />invaluable when a human is debugging why a canary failed and useless as<br />something to gate a promotion on, because their names and semantics<br />change with the engine. | true | Optional: \{\} <br /> |
 
 
+#### ServingRuntimeSpec
+
+
+
+ServingRuntimeSpec provides size-limited emptyDir mounts on fixed engine paths.
+The volumes start empty on every pod replacement. The engine root filesystem
+and model artifact mounts keep their existing permissions.
+
+
+
+_Appears in:_
+- [ServingSpec](#servingspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `tmpSizeLimit` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | TmpSizeLimit adds a disk-backed writable mount at /tmp when specified. |  | Optional: \{\} <br /> |
+| `cacheSizeLimit` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | CacheSizeLimit adds a disk-backed writable mount at /cache when specified.<br />Point the engine's framework cache at this path if it needs one. |  | Optional: \{\} <br /> |
+| `sharedMemorySizeLimit` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | SharedMemorySizeLimit adds a memory-backed mount at /dev/shm. Data<br />written here counts against container memory. Set an appropriate memory limit. |  | Optional: \{\} <br /> |
+
+
 #### ServingSpec
 
 
@@ -793,6 +836,7 @@ _Appears in:_
 | `port` _integer_ | Port is the port the ModelDeployment's Service listens on. | 8080 | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `startupTimeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | StartupTimeout bounds how long the engine may take to load its model and<br />report healthy before the pod is restarted.<br />Model load dominates startup and varies by orders of magnitude between<br />engines — seconds for a quantized GGUF, minutes for a framework that<br />compiles kernels first — so this is generous by default and is enforced<br />with a startupProbe rather than a livenessProbe. | 300s | Optional: \{\} <br /> |
 | `shim` _[ShimSpec](#shimspec)_ | Shim configures the llmcp metrics sidecar. |  | Optional: \{\} <br /> |
+| `runtime` _[ServingRuntimeSpec](#servingruntimespec)_ | Runtime configures optional writable scratch mounts for the engine container. |  | Optional: \{\} <br /> |
 
 
 #### ShimSpec
@@ -850,6 +894,24 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `min` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | Min is the inclusive lower bound. |  | Optional: \{\} <br /> |
 | `max` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | Max is the inclusive upper bound. |  | Optional: \{\} <br /> |
+
+
+#### TopologySpreadSpec
+
+
+
+TopologySpreadSpec describes a topology spread rule for the serving fleet.
+
+
+
+_Appears in:_
+- [PlacementSpec](#placementspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `maxSkew` _integer_ | MaxSkew bounds the difference in the number of matching pods across domains. |  | Minimum: 1 <br />Required: \{\} <br /> |
+| `topologyKey` _string_ | TopologyKey is the node label used to identify a topology domain. |  | MinLength: 1 <br />Required: \{\} <br /> |
+| `whenUnsatisfiable` _[UnsatisfiableConstraintAction](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#unsatisfiableconstraintaction-v1-core)_ | WhenUnsatisfiable controls whether a domain imbalance blocks scheduling. |  | Enum: [DoNotSchedule ScheduleAnyway] <br />Required: \{\} <br /> |
 
 
 #### TrafficRoutingMode

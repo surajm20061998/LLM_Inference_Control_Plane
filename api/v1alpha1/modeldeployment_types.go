@@ -65,6 +65,10 @@ type ModelDeploymentSpec struct {
 	// +optional
 	Serving ServingSpec `json:"serving,omitempty"`
 
+	// Placement controls scheduling for serving pods and is recorded per revision.
+	// +optional
+	Placement *PlacementSpec `json:"placement,omitempty"`
+
 	// Rollout controls how replacements are rolled out when the pod template
 	// changes.
 	// +optional
@@ -223,6 +227,10 @@ type ServingSpec struct {
 	// Shim configures the llmcp metrics sidecar.
 	// +optional
 	Shim ShimSpec `json:"shim,omitempty"`
+
+	// Runtime configures optional writable scratch mounts for the engine container.
+	// +optional
+	Runtime *ServingRuntimeSpec `json:"runtime,omitempty"`
 }
 
 // ShimSpec configures the llmcp metrics sidecar.
