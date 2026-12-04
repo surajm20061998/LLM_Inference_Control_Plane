@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quality-evaluator-metrics
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quality-evaluator-metrics
+  template:
+    metadata:
+      labels:
+        app: quality-evaluator-metrics
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: metrics
+          image: llmcp-quality-fixture:verify
+          imagePullPolicy: IfNotPresent
+          args: ["--port", "9090"]
+          ports:
+            - name: metrics
+              containerPort: 9090
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: result
+              mountPath: /evidence
+              readOnly: true
+      volumes:
+        - name: result
+          configMap:
+            name: quality-evaluator-result
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quality-evaluator-metrics
+  labels:
+    app: quality-evaluator-metrics
+spec:
+  selector:
+    app: quality-evaluator-metrics
+  ports:
+    - name: metrics
+      port: 9090
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: quality-evaluator-metrics
+spec:
+  selector:
+    matchLabels:
+      app: quality-evaluator-metrics
+  endpoints:
+    - port: metrics
+      interval: 5s
+      honorLabels: true

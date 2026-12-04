@@ -17,6 +17,7 @@ The original audit baseline is `69c8e35`. Work resumed on 2026-09-06 after usage
 | PR-12 pod placement and runtime | Placement and scratch volumes are revisioned. Upgraded llama.cpp served on the selected node with scratch mounts in Kind. CI passed for `2833827` | Real NVIDIA scheduling and image runtime acceptance |
 | PR-13a per-revision engine rendering | Primary and candidate each resolve their own profile from saved workload data. Mixed-engine abort after reconciler restart passes envtest with a test profile | Actual vLLM and SGLang profiles and GPU acceptance |
 | PR-13b–c GPU engine candidates | Unregistered vLLM and SGLang adapters render the pinned images through the controller pod builder. Both have an executable runtime probe | Run the probe on trusted GPU hardware, then complete API registration and rollout acceptance |
+| PR-14a candidate quality gate and reports | Required external Prometheus evidence is scoped to the candidate revision, evaluation run, dataset, and evaluator. Live Kind verified the HTTP-200 quality rejection and stable recovery | PR-14b owns the evaluator Job workflow |
 | Other PR-08–16 work | Planned | The later release gates in the plan still apply |
 
 Release evidence applies to the tested combinations. The deterministic fixture with
@@ -41,6 +42,17 @@ succeeded, and the 189 capacity samples peaked at five pods. The controller chec
 live Pod occupancy before allocating surge so a terminating pod still uses its slot.
 
 [Reproduction commands](gateway-routing.md) · [Captured metrics and versions](gateway-routing-evidence.json)
+
+## 2026-12-04 candidate quality evidence
+
+The Kind fixture sent four synthetic support tickets to a candidate classifier.
+All four responses returned HTTP 200 with valid JSON and incorrect categories.
+The operational error gate passed at zero. The required external evaluation
+scored 0/4, the revision was rejected, and the restored primary scored 4/4.
+Prometheus also scraped a passing evaluation for a different run. The controller
+kept the candidate held until it received evidence for the current run.
+
+[Evaluation contract and reproduction commands](quality-gates.md) · [Captured rollout report](quality-gate-evidence.json)
 
 ## 2026-12-03 multi-engine foundation
 

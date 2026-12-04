@@ -28,7 +28,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `name` _string_ | Name identifies the check in status and events. It is the list map key,<br />so it must be unique within the spec. |  | MaxLength: 63 <br />MinLength: 1 <br />Required: \{\} <br /> |
 | `builtin` _[BuiltinMetric](#builtinmetric)_ | Builtin selects a query this operator writes. |  | Enum: [ttft-p95 ttft-p99 request-duration-p95 error-rate success-rate queue-depth output-token-rate output-chunk-rate] <br />Optional: \{\} <br /> |
-| `query` _string_ | Query is raw PromQL, for checks the built-ins do not cover.<br />Identity variables \{\{.Namespace\}\}, \{\{.ModelDeployment\}\}, \{\{.Model\}\} and<br />\{\{.Variant\}\} are substituted as escaped contents for double-quoted label<br />matchers; \{\{.Window\}\} supplies the analysis lookback. Custom queries are<br />not isolated automatically and must select the resource identity.<br />A query returning more than one series is an Error, not a silent<br />first-match — picking arbitrarily from an ambiguous result is how a gate<br />ends up measuring the wrong pod. |  | Optional: \{\} <br /> |
+| `query` _string_ | Query is raw PromQL, for checks the built-ins do not cover.<br />Identity variables \{\{.Namespace\}\}, \{\{.ModelDeployment\}\}, \{\{.Model\}\} and<br />\{\{.Variant\}\}, \{\{.CandidateRevision\}\}, and \{\{.EvaluationRun\}\} are escaped<br />contents for double-quoted label matchers. \{\{.Window\}\} supplies the<br />analysis lookback. EvaluationRun is empty outside a ready quality gate.<br />Custom queries are<br />not isolated automatically and must select the resource identity.<br />A query returning more than one series is an Error, not a silent<br />first-match — picking arbitrarily from an ambiguous result is how a gate<br />ends up measuring the wrong pod. |  | Optional: \{\} <br /> |
 | `thresholdRange` _[ThresholdRange](#thresholdrange)_ | ThresholdRange is the band the value must fall inside to Pass. |  | Required: \{\} <br /> |
 | `compareToPrimary` _boolean_ | CompareToPrimary evaluates the RATIO of the canary's value to the<br />primary's rather than the canary's absolute value.<br />Usually the better gate for latency. An absolute TTFT threshold has to be<br />re-tuned for every model, every node type and every prompt length, and<br />one that is stale fires on a busy afternoon rather than on a bad release.<br />A ratio asks the only question that matters — is the new version worse<br />than the one it is replacing? — and answers it under whatever conditions<br />happen to be true right now. | false | Optional: \{\} <br /> |
 
@@ -102,6 +102,7 @@ _Appears in:_
 | `minUsageSamples` _integer_ | MinUsageSamples is the minimum number of successful responses with<br />explicit completion-token usage in each variant's measurement window<br />before output-token-rate can be evaluated. Missing usage is not inferred. | 20 | Minimum: 1 <br />Optional: \{\} <br /> |
 | `provider` _[AnalysisProviderSpec](#analysisproviderspec)_ | Provider points at the metric backend. |  | Optional: \{\} <br /> |
 | `metrics` _[AnalysisMetric](#analysismetric) array_ | Metrics are the checks evaluated each round. When empty, a sensible<br />default set is used — see DefaultMetrics. |  | MaxItems: 10 <br />Optional: \{\} <br /> |
+| `qualityGate` _[QualityGateSpec](#qualitygatespec)_ | QualityGate requires a fresh external evaluation before promotion or<br />manual approval. Operational inconclusive policy cannot waive this gate. |  | Optional: \{\} <br /> |
 
 
 #### AutoscalingMetric
@@ -361,6 +362,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `revision` _string_ | Revision is the revision hash under evaluation. |  | Optional: \{\} <br /> |
+| `evaluationRun` _string_ | EvaluationRun identifies the ready candidate Deployment incarnation and<br />generation for external results. It changes when the candidate is<br />replaced or its Deployment generation changes. |  | Optional: \{\} <br /> |
 | `stableRevision` _string_ | StableRevision is what a rollback would revert to. |  | Optional: \{\} <br /> |
 | `failedRevision` _string_ | FailedRevision is the revision the most recent rollback rejected.<br />Without it the controller would immediately re-canary the same revision<br />it just rolled back from: the spec still names it, so the target and the<br />stable revision still differ, and the state machine would dutifully start<br />again — producing an infinite loop of identical failing rollouts, each<br />one costing a full analysis window and a Deployment churn.<br />Recording the rejection makes a rollback STICK until a human changes the<br />spec, which is exactly the semantics people expect from one. |  | Optional: \{\} <br /> |
 | `desiredWeight` _integer_ | DesiredWeight is the traffic share the current step asked for. |  | Optional: \{\} <br /> |
@@ -748,6 +750,151 @@ _Appears in:_
 | `longWindowAlerts` _boolean_ | LongWindowAlerts emits the slow-burn tier as well: 3x over 1d and 1x over<br />3d, the two rungs of the Google SRE ladder that catch a budget being<br />consumed steadily rather than suddenly.<br />Off by default, and the reason is honesty rather than laziness. A demo<br />cluster is minutes old, so a 3d window has no data and every panel and<br />alert built on it shows "No Data" — which looks worse than not having<br />them and trains a viewer to ignore the alert list. Being explicit that<br />the SLO window is compressed for the demo is more credible than shipping<br />rules that cannot evaluate.<br />Turn this on for a real deployment, where the windows mean what they say. | false | Optional: \{\} <br /> |
 
 
+#### QualityGateResult
+
+
+
+QualityGateResult records the aggregate result of the required evaluation.
+
+
+
+_Appears in:_
+- [RolloutReport](#rolloutreport)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `evaluationRun` _string_ | EvaluationRun identifies the candidate Deployment incarnation evaluated. |  | MaxLength: 128 <br /> |
+| `datasetVersion` _string_ | DatasetVersion identifies the immutable evaluation dataset. |  | MaxLength: 128 <br /> |
+| `evaluatorVersion` _string_ | EvaluatorVersion identifies the immutable evaluator. |  | MaxLength: 128 <br /> |
+| `verdict` _[Verdict](#verdict)_ | Verdict classifies the available evidence. |  | Enum: [Pass Fail Inconclusive Error] <br /> |
+| `reason` _string_ | Reason explains the verdict in a machine-readable form. |  | MaxLength: 128 <br /> |
+| `message` _string_ | Message summarizes the evaluation for an operator. |  | MaxLength: 256 <br />Optional: \{\} <br /> |
+| `sampleCount` _integer_ | SampleCount is the reported number of evaluated examples. When the source<br />supplies no usable sample count, this field is omitted. |  | Minimum: 0 <br />Optional: \{\} <br /> |
+| `score` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | Score is the reported fraction of examples that met the quality criteria. |  | Optional: \{\} <br /> |
+| `minimumSamples` _integer_ | MinimumSamples is the sample floor required by the gate. |  | Minimum: 1 <br /> |
+| `minimumScore` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | MinimumScore is the configured lower bound for a passing evaluation. |  | Optional: \{\} <br /> |
+| `completedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | CompletedAt is when the evaluator completed the run, when known. |  | Optional: \{\} <br /> |
+| `checkedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | CheckedAt is when the controller evaluated the result. |  |  |
+
+
+#### QualityGateSpec
+
+
+
+QualityGateSpec selects the evaluator and dataset expected to produce a
+revision-scoped quality score on the configured Prometheus provider.
+
+
+
+_Appears in:_
+- [AnalysisSpec](#analysisspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `datasetVersion` _string_ | DatasetVersion identifies the immutable dataset used to score the candidate. |  | MaxLength: 128 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:-]*$` <br />Required: \{\} <br /> |
+| `evaluatorVersion` _string_ | EvaluatorVersion identifies the immutable scoring rules and evaluator. |  | MaxLength: 128 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:-]*$` <br />Required: \{\} <br /> |
+| `minSamples` _integer_ | MinSamples is the minimum number of scored examples. |  | Maximum: 100000 <br />Minimum: 1 <br />Required: \{\} <br /> |
+| `minScore` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | MinScore is the lowest passing normalized score, greater than zero and<br />at most one. For example, "950m" means 95 percent. |  | Required: \{\} <br /> |
+| `maxAge` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | MaxAge limits how long a completed evaluation can authorize promotion.<br />It must be between 1s and 1h inclusive. | 5m | Optional: \{\} <br /> |
+
+
+#### RolloutMetricSummary
+
+
+
+RolloutMetricSummary describes an individual operational check.
+
+
+
+_Appears in:_
+- [RolloutOperationalEvidence](#rolloutoperationalevidence)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name identifies the configured metric. |  | MaxLength: 63 <br /> |
+| `verdict` _[Verdict](#verdict)_ | Verdict records the outcome of the check. |  | Enum: [Pass Fail Inconclusive Error] <br /> |
+| `value` _string_ | Value is the measured result, when available. |  | MaxLength: 64 <br />Optional: \{\} <br /> |
+
+
+#### RolloutOperationalEvidence
+
+
+
+RolloutOperationalEvidence summarizes operational checks at a decision.
+
+
+
+_Appears in:_
+- [RolloutReport](#rolloutreport)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `windowStart` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | WindowStart is the start of the lookback evaluated by the checks. |  |  |
+| `windowEnd` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | WindowEnd is the evaluation time for the operational round. |  |  |
+| `verdict` _[Verdict](#verdict)_ | Verdict is the combined result of the operational checks. |  | Enum: [Pass Fail Inconclusive Error] <br /> |
+| `checks` _[RolloutMetricSummary](#rolloutmetricsummary) array_ | Checks records the bounded status summary of each operational metric. |  | MaxItems: 10 <br /> |
+
+
+#### RolloutReport
+
+
+
+RolloutReport summarizes the latest quality decision for a candidate revision.
+
+
+
+_Appears in:_
+- [ModelDeploymentStatus](#modeldeploymentstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `candidateRevision` _string_ | CandidateRevision identifies the immutable workload under evaluation. |  | MaxLength: 128 <br /> |
+| `stableRevision` _string_ | StableRevision identifies the serving revision at the start of the canary. |  | MaxLength: 128 <br /> |
+| `decision` _[RolloutReportDecision](#rolloutreportdecision)_ | Decision records the controller's action at the promotion gate. |  | Enum: [Held AwaitingApproval PromotionAllowed Rejected] <br /> |
+| `outcome` _[RolloutReportOutcome](#rolloutreportoutcome)_ | Outcome records the completed serving transition, when observed. |  | Enum: [Promoted RolledBack] <br />Optional: \{\} <br /> |
+| `reason` _string_ | Reason identifies why the controller took its decision. |  | MaxLength: 128 <br /> |
+| `quality` _[QualityGateResult](#qualitygateresult)_ | Quality records the aggregate external evaluation evidence and policy. |  |  |
+| `operational` _[RolloutOperationalEvidence](#rolloutoperationalevidence)_ | Operational records the most recent operational evidence that informed<br />the decision. It is omitted when there has been no analysis round. |  | Optional: \{\} <br /> |
+
+
+#### RolloutReportDecision
+
+_Underlying type:_ _string_
+
+RolloutReportDecision describes what the required quality gate allowed.
+
+_Validation:_
+- Enum: [Held AwaitingApproval PromotionAllowed Rejected]
+
+_Appears in:_
+- [RolloutReport](#rolloutreport)
+
+| Field | Description |
+| --- | --- |
+| `Held` | RolloutReportHeld indicates that usable evaluation evidence is pending.<br /> |
+| `AwaitingApproval` | RolloutReportAwaitingApproval indicates that the gate passed and the<br />controller awaits operator approval.<br /> |
+| `PromotionAllowed` | RolloutReportPromotionAllowed indicates that the promotion may proceed.<br />The ModelDeployment phase reports progress of the actual handoff.<br /> |
+| `Rejected` | RolloutReportRejected indicates that the controller rejected the revision.<br /> |
+
+
+#### RolloutReportOutcome
+
+_Underlying type:_ _string_
+
+RolloutReportOutcome describes the completed serving transition.
+
+_Validation:_
+- Enum: [Promoted RolledBack]
+
+_Appears in:_
+- [RolloutReport](#rolloutreport)
+
+| Field | Description |
+| --- | --- |
+| `Promoted` | RolloutReportPromoted indicates that the candidate is serving as primary.<br /> |
+| `RolledBack` | RolloutReportRolledBack indicates that the recorded stable revision has<br />been restored and the candidate is gone.<br /> |
+
+
 #### RolloutSpec
 
 
@@ -1034,6 +1181,9 @@ _Validation:_
 
 _Appears in:_
 - [MetricCheck](#metriccheck)
+- [QualityGateResult](#qualitygateresult)
+- [RolloutMetricSummary](#rolloutmetricsummary)
+- [RolloutOperationalEvidence](#rolloutoperationalevidence)
 
 | Field | Description |
 | --- | --- |

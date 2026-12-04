@@ -401,6 +401,14 @@ type ModelDeploymentStatus struct {
 	// +optional
 	Canary *CanaryStatus `json:"canary,omitempty"`
 
+	// RolloutReports contains the latest required quality decision for each
+	// of the ten most recently reported candidate revisions.
+	// +optional
+	// +listType=map
+	// +listMapKey=candidateRevision
+	// +kubebuilder:validation:MaxItems=10
+	RolloutReports []RolloutReport `json:"rolloutReports,omitempty"`
+
 	// Autoscaling reports what the built-in autoscaler is doing. Nil when it is
 	// not enabled.
 	// +optional

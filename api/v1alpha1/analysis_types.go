@@ -135,6 +135,52 @@ type AnalysisSpec struct {
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=10
 	Metrics []AnalysisMetric `json:"metrics,omitempty"`
+
+	// QualityGate requires a fresh external evaluation before promotion or
+	// manual approval. Operational inconclusive policy cannot waive this gate.
+	// +optional
+	QualityGate *QualityGateSpec `json:"qualityGate,omitempty"`
+}
+
+// QualityGateSpec selects the evaluator and dataset expected to produce a
+// revision-scoped quality score on the configured Prometheus provider.
+type QualityGateSpec struct {
+	// DatasetVersion identifies the immutable dataset used to score the candidate.
+	// +required
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9._:-]*$`
+	DatasetVersion string `json:"datasetVersion"`
+
+	// EvaluatorVersion identifies the immutable scoring rules and evaluator.
+	// +required
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9._:-]*$`
+	EvaluatorVersion string `json:"evaluatorVersion"`
+
+	// MinSamples is the minimum number of scored examples.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=100000
+	MinSamples int32 `json:"minSamples"`
+
+	// MinScore is the lowest passing normalized score, greater than zero and
+	// at most one. For example, "950m" means 95 percent.
+	// +required
+	MinScore resource.Quantity `json:"minScore"`
+
+	// MaxAge limits how long a completed evaluation can authorize promotion.
+	// It must be between 1s and 1h inclusive.
+	// +optional
+	// +kubebuilder:default="5m"
+	MaxAge *metav1.Duration `json:"maxAge,omitempty"`
+}
+
+// ResolvedMaxAge returns the evaluation's effective lifetime.
+func (q *QualityGateSpec) ResolvedMaxAge() time.Duration {
+	if q.MaxAge == nil {
+		return 5 * time.Minute
+	}
+	return q.MaxAge.Duration
 }
 
 // InconclusiveAction is what to do when a canary cannot be judged.
@@ -257,8 +303,10 @@ type AnalysisMetric struct {
 	// Query is raw PromQL, for checks the built-ins do not cover.
 	//
 	// Identity variables {{.Namespace}}, {{.ModelDeployment}}, {{.Model}} and
-	// {{.Variant}} are substituted as escaped contents for double-quoted label
-	// matchers; {{.Window}} supplies the analysis lookback. Custom queries are
+	// {{.Variant}}, {{.CandidateRevision}}, and {{.EvaluationRun}} are escaped
+	// contents for double-quoted label matchers. {{.Window}} supplies the
+	// analysis lookback. EvaluationRun is empty outside a ready quality gate.
+	// Custom queries are
 	// not isolated automatically and must select the resource identity.
 	// A query returning more than one series is an Error, not a silent
 	// first-match — picking arbitrarily from an ambiguous result is how a gate
@@ -367,6 +415,12 @@ type CanaryStatus struct {
 	// Revision is the revision hash under evaluation.
 	// +optional
 	Revision string `json:"revision,omitempty"`
+
+	// EvaluationRun identifies the ready candidate Deployment incarnation and
+	// generation for external results. It changes when the candidate is
+	// replaced or its Deployment generation changes.
+	// +optional
+	EvaluationRun string `json:"evaluationRun,omitempty"`
 
 	// StableRevision is what a rollback would revert to.
 	// +optional

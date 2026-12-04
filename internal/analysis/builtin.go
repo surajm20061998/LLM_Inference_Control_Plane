@@ -277,6 +277,8 @@ func substitute(query string, qc QueryContext) string {
 	return strings.NewReplacer(
 		"{{.Namespace}}", labelContents(qc.Namespace),
 		"{{.ModelDeployment}}", labelContents(qc.ModelDeployment),
+		"{{.CandidateRevision}}", labelContents(qc.CandidateRevision),
+		"{{.EvaluationRun}}", labelContents(qc.EvaluationRun),
 		"{{.Model}}", labelContents(qc.Model),
 		"{{.Variant}}", labelContents(qc.Variant),
 		"{{.Window}}", qc.Window,
@@ -284,6 +286,8 @@ func substitute(query string, qc QueryContext) string {
 		// inside a brace would be a poor use of everybody's afternoon.
 		"{{ .Namespace }}", labelContents(qc.Namespace),
 		"{{ .ModelDeployment }}", labelContents(qc.ModelDeployment),
+		"{{ .CandidateRevision }}", labelContents(qc.CandidateRevision),
+		"{{ .EvaluationRun }}", labelContents(qc.EvaluationRun),
 		"{{ .Model }}", labelContents(qc.Model),
 		"{{ .Variant }}", labelContents(qc.Variant),
 		"{{ .Window }}", qc.Window,

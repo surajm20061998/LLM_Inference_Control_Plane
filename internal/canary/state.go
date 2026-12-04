@@ -304,6 +304,9 @@ func Observe(in Input) Input {
 
 // Output is the decision. Nothing here has happened yet.
 type Output struct {
+	// EvaluationRun identifies the ready candidate for external scoring.
+	EvaluationRun string
+
 	// Observation is display-only telemetry supplied by the controller after
 	// Next returns. The state machine never reads it or changes verdict budgets.
 	Observation TrafficObservation
@@ -342,6 +345,27 @@ type Output struct {
 
 	// Message is the human-readable form.
 	Message string
+}
+
+// RequireQuality applies the external gate to a proposed approval or
+// promotion. It leaves the operational check counters untouched.
+func RequireQuality(in Input, out Output, verdict inferencev1alpha1.Verdict, message string) Output {
+	switch verdict {
+	case inferencev1alpha1.VerdictPass:
+		return out
+	case inferencev1alpha1.VerdictFail:
+		return rollback(in, out.State, inferencev1alpha1.ReasonCandidateQualityRejected, message)
+	default:
+		out.State.Phase = PhaseProgressing
+		out.Action = ActionWait
+		out.DesiredWeight = currentWeight(in.Plan, out.State)
+		out.Primary, out.Canary = splitFor(in, out.DesiredWeight)
+		out.RealizedWeight = RealizedWeight(out.Primary, out.Canary)
+		out.Reason = inferencev1alpha1.ReasonCandidateQualityPending
+		out.Message = message
+		out.RequeueAfter = in.Plan.Interval
+		return out
+	}
 }
 
 // TrafficObservation describes sampled request-start share independently of

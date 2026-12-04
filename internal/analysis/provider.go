@@ -100,6 +100,10 @@ type QueryContext struct {
 	Namespace       string
 	ModelDeployment string
 
+	// CandidateRevision and EvaluationRun scope external evaluation queries.
+	CandidateRevision string
+	EvaluationRun     string
+
 	// Model is spec.model.name — the `model` label on every emitted series.
 	Model string
 

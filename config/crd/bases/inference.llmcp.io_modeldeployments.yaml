@@ -1979,8 +1979,10 @@ spec:
                                     Query is raw PromQL, for checks the built-ins do not cover.
 
                                     Identity variables {{.Namespace}}, {{.ModelDeployment}}, {{.Model}} and
-                                    {{.Variant}} are substituted as escaped contents for double-quoted label
-                                    matchers; {{.Window}} supplies the analysis lookback. Custom queries are
+                                    {{.Variant}}, {{.CandidateRevision}}, and {{.EvaluationRun}} are escaped
+                                    contents for double-quoted label matchers. {{.Window}} supplies the
+                                    analysis lookback. EvaluationRun is empty outside a ready quality gate.
+                                    Custom queries are
                                     not isolated automatically and must select the resource identity.
                                     A query returning more than one series is an Error, not a silent
                                     first-match — picking arbitrarily from an ambiguous result is how a gate
@@ -2080,6 +2082,51 @@ spec:
                                 enum:
                                 - Prometheus
                                 type: string
+                            type: object
+                          qualityGate:
+                            description: |-
+                              QualityGate requires a fresh external evaluation before promotion or
+                              manual approval. Operational inconclusive policy cannot waive this gate.
+                            properties:
+                              datasetVersion:
+                                description: DatasetVersion identifies the immutable
+                                  dataset used to score the candidate.
+                                maxLength: 128
+                                pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$
+                                type: string
+                              evaluatorVersion:
+                                description: EvaluatorVersion identifies the immutable
+                                  scoring rules and evaluator.
+                                maxLength: 128
+                                pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$
+                                type: string
+                              maxAge:
+                                default: 5m
+                                description: |-
+                                  MaxAge limits how long a completed evaluation can authorize promotion.
+                                  It must be between 1s and 1h inclusive.
+                                type: string
+                              minSamples:
+                                description: MinSamples is the minimum number of scored
+                                  examples.
+                                format: int32
+                                maximum: 100000
+                                minimum: 1
+                                type: integer
+                              minScore:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: |-
+                                  MinScore is the lowest passing normalized score, greater than zero and
+                                  at most one. For example, "950m" means 95 percent.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                            required:
+                            - datasetVersion
+                            - evaluatorVersion
+                            - minSamples
+                            - minScore
                             type: object
                           window:
                             default: 60s
@@ -2603,6 +2650,12 @@ spec:
                       asked for.
                     format: int32
                     type: integer
+                  evaluationRun:
+                    description: |-
+                      EvaluationRun identifies the ready candidate Deployment incarnation and
+                      generation for external results. It changes when the candidate is
+                      replaced or its Deployment generation changes.
+                    type: string
                   failedChecks:
                     description: |-
                       FailedChecks counts rounds that produced a Fail. Not reset by a
@@ -2965,6 +3018,201 @@ spec:
                   autoscaler compute the wrong target.
                 format: int32
                 type: integer
+              rolloutReports:
+                description: |-
+                  RolloutReports contains the latest required quality decision for each
+                  of the ten most recently reported candidate revisions.
+                items:
+                  description: RolloutReport summarizes the latest quality decision
+                    for a candidate revision.
+                  properties:
+                    candidateRevision:
+                      description: CandidateRevision identifies the immutable workload
+                        under evaluation.
+                      maxLength: 128
+                      type: string
+                    decision:
+                      description: Decision records the controller's action at the
+                        promotion gate.
+                      enum:
+                      - Held
+                      - AwaitingApproval
+                      - PromotionAllowed
+                      - Rejected
+                      type: string
+                    operational:
+                      description: |-
+                        Operational records the most recent operational evidence that informed
+                        the decision. It is omitted when there has been no analysis round.
+                      properties:
+                        checks:
+                          description: Checks records the bounded status summary of
+                            each operational metric.
+                          items:
+                            description: RolloutMetricSummary describes an individual
+                              operational check.
+                            properties:
+                              name:
+                                description: Name identifies the configured metric.
+                                maxLength: 63
+                                type: string
+                              value:
+                                description: Value is the measured result, when available.
+                                maxLength: 64
+                                type: string
+                              verdict:
+                                description: Verdict records the outcome of the check.
+                                enum:
+                                - Pass
+                                - Fail
+                                - Inconclusive
+                                - Error
+                                type: string
+                            required:
+                            - name
+                            - verdict
+                            type: object
+                          maxItems: 10
+                          type: array
+                          x-kubernetes-list-map-keys:
+                          - name
+                          x-kubernetes-list-type: map
+                        verdict:
+                          description: Verdict is the combined result of the operational
+                            checks.
+                          enum:
+                          - Pass
+                          - Fail
+                          - Inconclusive
+                          - Error
+                          type: string
+                        windowEnd:
+                          description: WindowEnd is the evaluation time for the operational
+                            round.
+                          format: date-time
+                          type: string
+                        windowStart:
+                          description: WindowStart is the start of the lookback evaluated
+                            by the checks.
+                          format: date-time
+                          type: string
+                      required:
+                      - checks
+                      - verdict
+                      - windowEnd
+                      - windowStart
+                      type: object
+                    outcome:
+                      description: Outcome records the completed serving transition,
+                        when observed.
+                      enum:
+                      - Promoted
+                      - RolledBack
+                      type: string
+                    quality:
+                      description: Quality records the aggregate external evaluation
+                        evidence and policy.
+                      properties:
+                        checkedAt:
+                          description: CheckedAt is when the controller evaluated
+                            the result.
+                          format: date-time
+                          type: string
+                        completedAt:
+                          description: CompletedAt is when the evaluator completed
+                            the run, when known.
+                          format: date-time
+                          type: string
+                        datasetVersion:
+                          description: DatasetVersion identifies the immutable evaluation
+                            dataset.
+                          maxLength: 128
+                          type: string
+                        evaluationRun:
+                          description: EvaluationRun identifies the candidate Deployment
+                            incarnation evaluated.
+                          maxLength: 128
+                          type: string
+                        evaluatorVersion:
+                          description: EvaluatorVersion identifies the immutable evaluator.
+                          maxLength: 128
+                          type: string
+                        message:
+                          description: Message summarizes the evaluation for an operator.
+                          maxLength: 256
+                          type: string
+                        minimumSamples:
+                          description: MinimumSamples is the sample floor required
+                            by the gate.
+                          format: int32
+                          minimum: 1
+                          type: integer
+                        minimumScore:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: MinimumScore is the configured lower bound
+                            for a passing evaluation.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        reason:
+                          description: Reason explains the verdict in a machine-readable
+                            form.
+                          maxLength: 128
+                          type: string
+                        sampleCount:
+                          description: |-
+                            SampleCount is the reported number of evaluated examples. When the source
+                            supplies no usable sample count, this field is omitted.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                        score:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Score is the reported fraction of examples
+                            that met the quality criteria.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        verdict:
+                          description: Verdict classifies the available evidence.
+                          enum:
+                          - Pass
+                          - Fail
+                          - Inconclusive
+                          - Error
+                          type: string
+                      required:
+                      - checkedAt
+                      - datasetVersion
+                      - evaluationRun
+                      - evaluatorVersion
+                      - minimumSamples
+                      - reason
+                      - verdict
+                      type: object
+                    reason:
+                      description: Reason identifies why the controller took its decision.
+                      maxLength: 128
+                      type: string
+                    stableRevision:
+                      description: StableRevision identifies the serving revision
+                        at the start of the canary.
+                      maxLength: 128
+                      type: string
+                  required:
+                  - candidateRevision
+                  - decision
+                  - quality
+                  - reason
+                  - stableRevision
+                  type: object
+                maxItems: 10
+                type: array
+                x-kubernetes-list-map-keys:
+                - candidateRevision
+                x-kubernetes-list-type: map
               selector:
                 description: |-
                   Selector is a SERIALIZED label selector string (e.g.

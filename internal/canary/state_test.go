@@ -859,6 +859,41 @@ func TestGatewayRouteChangesResetEvidence(t *testing.T) {
 	}
 }
 
+func TestRequiredQualityCannotBeWaivedByOperationalPolicy(t *testing.T) {
+	plan := testPlan(func(p *Plan) {
+		p.Weights = []int32{25}
+		p.OnInconclusive = inferencev1alpha1.InconclusivePromote
+		p.InconclusiveLimit = 1
+	})
+	in := Input{
+		Now: t0, Plan: plan, State: warmState(0),
+		TargetRevision: revTarget, StableRevision: revStable, TotalReplicas: 4,
+		Deployment: readyDeployment(plan, 0, 4),
+	}
+	in = Observe(in)
+	in.Now = in.Now.Add(plan.InitialDelay + plan.Window)
+	in.Round = round(inferencev1alpha1.VerdictInconclusive)
+	proposed := Next(in)
+	if proposed.Action != ActionPromote {
+		t.Fatalf("test requires operational policy to permit promotion: %+v", proposed)
+	}
+	for _, verdict := range []inferencev1alpha1.Verdict{inferencev1alpha1.VerdictInconclusive, inferencev1alpha1.VerdictError} {
+		held := RequireQuality(in, proposed, verdict, "Quality evidence is unavailable")
+		if held.Action != ActionWait || held.Reason != inferencev1alpha1.ReasonCandidateQualityPending ||
+			held.DesiredWeight != 25 || held.Primary != 3 || held.Canary != 1 || held.State.FailedRevision != "" ||
+			held.State.LastAnalysis != proposed.State.LastAnalysis {
+			t.Fatalf("unusable evidence must hold the current rung: %+v", held)
+		}
+	}
+
+	in.Round = round(inferencev1alpha1.VerdictPass)
+	rejected := RequireQuality(in, Next(in), inferencev1alpha1.VerdictFail, "Output failed the dataset")
+	if rejected.Action != ActionRollback || rejected.Reason != inferencev1alpha1.ReasonCandidateQualityRejected ||
+		rejected.State.FailedRevision != revTarget || rejected.State.StableRevision != revStable {
+		t.Fatalf("measured quality failure must reject the candidate despite operational Pass: %+v", rejected)
+	}
+}
+
 func TestAggregatePrecedence(t *testing.T) {
 	t.Parallel()
 

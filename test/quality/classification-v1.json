@@ -1,0 +1,6 @@
+[
+  {"id": "account-lock", "prompt": "Production account login is locked for the entire on-call team.", "expected": {"priority": "urgent"}},
+  {"id": "data-loss", "prompt": "The production importer is deleting customer records.", "expected": {"priority": "urgent"}},
+  {"id": "billing-copy", "prompt": "Send a copy of last month's invoice when convenient.", "expected": {"priority": "routine"}},
+  {"id": "profile-icon", "prompt": "Can we change the default profile icon next week?", "expected": {"priority": "routine"}}
+]

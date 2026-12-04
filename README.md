@@ -18,7 +18,7 @@ LLMCP turns one `ModelDeployment` into an OpenAI-compatible inference service, t
 </div>
 
 > [!IMPORTANT]
-> **Safety here means operational rollout safety.** Built-in gates cover latency, HTTP errors, traffic evidence, queueing, and throughput. LLMCP does not currently judge factuality, hallucination, toxicity, or other semantic properties of model output.
+> **Canary gates cover serving health and optional output quality.** Built-in gates cover latency, HTTP errors, traffic evidence, queueing, and throughput. An external evaluator can supply a dataset-specific score that the candidate must pass before promotion.
 
 ![A live OpenAI-compatible streaming request completing through the LLMCP shim while HTTP and TTFT metrics are recorded](docs/assets/runtime-request.png)
 
@@ -134,9 +134,13 @@ sequenceDiagram
     C->>P: Verify resource-scoped shim identity
     C->>P: Require request-rate evidence and query checks
     P-->>C: Verdict is Pass, Fail, Inconclusive, or Error
-    alt Pass
+    opt Promotion with a required quality gate
+        C->>P: Read the external score for this candidate revision
+        P-->>C: Score, sample count, and completion time
+    end
+    alt Required checks pass
         C->>K: Advance a rung or promote candidate
-    else Measured regression reaches threshold
+    else Operational regression reaches threshold or output quality fails
         C->>K: Restore stable revision and remove candidate
         C->>API: Record failed revision and rollback Event
     else Insufficient evidence
@@ -236,6 +240,10 @@ In a Kind run with Envoy Gateway 1.10.0, the same candidate pod served all three
 After an abort at 75%, the Gateway returned new traffic to the original primary and all six in-flight SSE responses finished. In a separate run, an injected candidate-only 5xx regression triggered automatic rollback and sent 0 of 64 recovery requests to the rejected candidate.
 
 The promotion test restarted the controller during an acknowledged capacity handoff. Its replacement finished promoting the candidate to four primary pods. All 384 model-list probes succeeded, and the 189 capacity samples peaked at five workload pods. [Weighted rollout runbook](docs/gateway-routing.md) · [Live Kind evidence](docs/gateway-routing-evidence.json)
+
+### Output quality can block promotion
+
+In the Kind quality-gate demo, a support-ticket classifier returned valid JSON and HTTP 200 for all four test cases. Its HTTP error gate passed at 0%, but its categories matched **0 of 4** expected answers. The controller rejected that revision and restored the primary, which matched **4 of 4**. The per-revision report records the operational pass, quality failure, and completed rollback. [Quality-gate runbook](docs/quality-gates.md) · [Live Kind evidence](docs/quality-gate-evidence.json)
 
 ## Demand-aware autoscaling
 
@@ -391,7 +399,7 @@ LLMCP is an early `v1alpha1` project. Its current boundary is explicit:
 | Model sources | OCI image, per-pod Hugging Face download, and read-only mounts from prepopulated filesystem PVCs. Persistent Hub caching is planned. |
 | Service exposure | In-cluster `ClusterIP` or HTTP/HTTPS through an existing Gateway. The platform team manages listeners, certificates, and external access. |
 | Canary routing | Default replica-based distribution or independent request weights through Gateway API v1. The Gateway path has live Kind evidence with Envoy Gateway 1.10.0. |
-| Safety signals | **Implemented:** operational Prometheus metrics and custom PromQL. **Not implemented:** semantic evaluation or shadow traffic. |
+| Safety signals | Operational Prometheus checks, custom PromQL, and an optional required score from an external evaluator tied to the candidate revision. |
 | Metric identity | **Implemented:** built-in decisions, recording rules, alerts, and dashboards are isolated by namespace and ModelDeployment name. This is metric isolation, not an authorization or multi-tenant security boundary; custom PromQL must use the documented identity variables. |
 | Stream throughput | **Implemented:** content-chunk rate and explicit server-reported output-token rate with a configurable usage-sample floor. Missing usage is not estimated. Deprecated `output_tokens`/TPOT series retain their original chunk-based approximation for compatibility only. |
 | Rollback history | Versioned workload snapshots preserve effective engine/shim images, startup timeout and derived runtime defaults. The v3 format records placement and scratch-volume settings. Active legacy telemetry migration requires an explicit abort. |
@@ -410,6 +418,7 @@ The researched implementation sequence is maintained in [`improvement_plan.md`](
 | [SLO runbook](docs/slo.md) | How are the generated alerts calculated and handled? |
 | [Metrics contract](docs/metrics.md) | What does each shim metric measure, and how are decisions isolated? |
 | [Weighted rollout runbook](docs/gateway-routing.md) | How do I run the fixed-capacity Gateway canary and verify rollback? |
+| [Candidate quality gates](docs/quality-gates.md) | How do I require a dataset-specific score and audit the decision? |
 | [Improvement execution status](docs/implementation-status.md) | Which researched changes are implemented and which release gates remain? |
 | [ADR 0001](docs/adr/0001-spike-closed-loop.md) | What did the feasibility spike measure? |
 | [ADR 0002](docs/adr/0002-model-weight-delivery.md) | Why package production model weights separately? |

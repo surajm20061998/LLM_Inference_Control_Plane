@@ -313,8 +313,8 @@ func (r *ModelDeploymentReconciler) reconcileServing(
 	if err != nil {
 		return rollout{}, nil, err
 	}
-	if plan.PersistGatewayIntent {
-		err := r.persistGatewayIntent(ctx, md, plan)
+	if plan.PersistGatewayIntent || commitsQualityDecision(plan) {
+		err := r.persistRolloutIntent(ctx, md, plan)
 		if errors.Is(err, errStalePlan) {
 			err = nil
 		}
@@ -351,11 +351,15 @@ func (r *ModelDeploymentReconciler) reconcileServing(
 
 	r.emitRolloutEvents(md, plan)
 	// Consume annotations after they have affected the rollout.
-	if plan.Gateway == nil || !plan.Active || plan.Output.Action == canary.ActionPromote ||
+	if plan.Gateway == nil || !plan.Active || plan.Report != nil || plan.Output.Action == canary.ActionPromote ||
 		plan.Output.Action == canary.ActionRollback {
 		return plan, nil, r.clearRolloutAnnotations(ctx, md)
 	}
 	return plan, nil, nil
+}
+
+func commitsQualityDecision(plan rollout) bool {
+	return plan.Report != nil && (plan.Output.Action == canary.ActionPromote || plan.Output.Action == canary.ActionRollback)
 }
 
 // holdLegacyTelemetryMigration exposes an actionable, durable hold without

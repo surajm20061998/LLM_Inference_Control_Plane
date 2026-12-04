@@ -1,0 +1,56 @@
+apiVersion: inference.llmcp.io/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: ticket-classifier
+spec:
+  replicas: 2
+  model:
+    name: ticket-classifier
+    source:
+      image:
+        image: llmcp-quality-model:verify
+        path: /weights/model.gguf
+        pullPolicy: IfNotPresent
+  engine:
+    type: llamacpp
+    image: llmcp-quality-fixture:verify
+    imagePullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+  serving:
+    port: 8080
+    startupTimeout: 60s
+  rollout:
+    type: Canary
+    progressDeadline: 300s
+    canary:
+      stepWeights: [50]
+      analysis:
+        interval: 5s
+        window: 25s
+        initialDelay: 5s
+        failureThreshold: 1
+        minRequestRate: "50m"
+        qualityGate:
+          datasetVersion: classification-v1
+          evaluatorVersion: exact-match-v1
+          minSamples: 4
+          minScore: "1"
+          maxAge: 5m
+        provider:
+          type: Prometheus
+          address: http://prometheus-operated.monitoring.svc:9090
+        metrics:
+          - name: server-error-rate
+            builtin: error-rate
+            thresholdRange:
+              max: "100m"
+  observability:
+    serviceMonitor:
+      enabled: true
+      interval: 5s

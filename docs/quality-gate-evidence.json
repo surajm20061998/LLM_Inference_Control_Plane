@@ -1,0 +1,82 @@
+{
+  "baselineCommit": "307d5c7d6e724e956dcb084dbdfb13278cc91aa1",
+  "workingTree": true,
+  "kubernetes": "v1.35.8",
+  "kind": "v0.33.0",
+  "prometheusChart": "kube-prometheus-stack-88.6.2",
+  "controllerImageDigest": "sha256:07c8574566cfd5d05debb6ae6ebb9fc4ef1f4e1419a6ed1e2f72cf934b221e95",
+  "controllerRuntimeImage": "docker.io/library/import-2026-12-04@sha256:ea51e39a232b1b5537751c7646a8490d959c8e1909218a1f797ceccb7b3c23e9",
+  "fixtureImageDigest": "sha256:34611b7e10bd2293c337db5372a380694b47fd45d465197576d2bceff2d6a286",
+  "datasetVersion": "classification-v1",
+  "datasetSHA256": "b2df0312b32ade1dd0b60a8fdd97fea46be8322b4d17d1a336a4b5a03eef0ac8",
+  "evaluatorVersion": "exact-match-v1",
+  "stableRevision": "6598c8f4b9",
+  "candidateRevision": "797bd5dd68",
+  "sampleOutcomes": {
+    "stable": {
+      "samples": 4,
+      "successfulHTTPResponses": 4,
+      "correctOutputs": 4,
+      "score": 1
+    },
+    "candidate": {
+      "samples": 4,
+      "successfulHTTPResponses": 4,
+      "correctOutputs": 0,
+      "score": 0
+    },
+    "recovered": {
+      "samples": 4,
+      "successfulHTTPResponses": 4,
+      "correctOutputs": 4,
+      "score": 1
+    }
+  },
+  "missingEvaluation": {
+    "decision": "Held",
+    "qualityReason": "EvidenceMissing",
+    "operationalVerdict": "Pass"
+  },
+  "unrelatedEvaluation": {
+    "scrapedRun": "95c4a8ec-81dd-4ea3-be56-32ff60115d95-1-unrelated",
+    "scrapedScore": 1,
+    "controllerCheckedAt": "2026-12-04T14:45:36Z",
+    "decision": "Held",
+    "qualityReason": "EvidenceMissing"
+  },
+  "rolloutReport": {
+    "candidateRevision": "797bd5dd68",
+    "decision": "Rejected",
+    "operational": {
+      "checks": [
+        {
+          "name": "server-error-rate",
+          "value": "0",
+          "verdict": "Pass"
+        }
+      ],
+      "verdict": "Pass",
+      "windowEnd": "2026-12-04T14:45:42Z",
+      "windowStart": "2026-12-04T14:45:17Z"
+    },
+    "outcome": "RolledBack",
+    "quality": {
+      "checkedAt": "2026-12-04T14:45:42Z",
+      "completedAt": "2026-12-04T14:45:39Z",
+      "datasetVersion": "classification-v1",
+      "evaluationRun": "95c4a8ec-81dd-4ea3-be56-32ff60115d95-1",
+      "evaluatorVersion": "exact-match-v1",
+      "message": "Quality score 0 is below 1 with 4 scored examples",
+      "minimumSamples": 4,
+      "minimumScore": "1",
+      "reason": "BelowMinimumScore",
+      "sampleCount": 4,
+      "score": "0",
+      "verdict": "Fail"
+    },
+    "reason": "CandidateQualityRejected",
+    "stableRevision": "6598c8f4b9"
+  },
+  "rollbackEventReason": "CanaryRolledBack",
+  "exitCode": 0
+}

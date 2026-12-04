@@ -207,6 +207,12 @@ const (
 	// have not supplied a complete resource-scoped measurement window.
 	ReasonMetricsScopePending = "MetricsScopePending"
 
+	// ReasonCandidateQualityPending holds promotion until usable quality evidence arrives.
+	ReasonCandidateQualityPending = "CandidateQualityPending"
+
+	// ReasonCandidateQualityRejected indicates a measured quality check failed.
+	ReasonCandidateQualityRejected = "CandidateQualityRejected"
+
 	// ReasonMetricsScopeReady indicates the scoped schema handshake completed.
 	ReasonMetricsScopeReady = "MetricsScopeReady"
 

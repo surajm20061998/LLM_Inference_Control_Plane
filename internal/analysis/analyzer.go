@@ -30,6 +30,9 @@ type Request struct {
 	Namespace       string
 	ModelDeployment string
 
+	CandidateRevision string
+	EvaluationRun     string
+
 	// Model is spec.model.name, the `model` label on every series.
 	Model string
 
@@ -79,19 +82,16 @@ type Analyzer struct {
 // unreachable provider says nothing about how much traffic the canary received.
 func (a *Analyzer) Run(ctx context.Context, req Request) []inferencev1alpha1.MetricCheck {
 	canaryCtx := QueryContext{
-		Namespace:       req.Namespace,
-		ModelDeployment: req.ModelDeployment,
-		Model:           req.Model,
-		Variant:         string(inferencev1alpha1.VariantCanary),
-		Window:          req.Window,
+		Namespace:         req.Namespace,
+		ModelDeployment:   req.ModelDeployment,
+		CandidateRevision: req.CandidateRevision,
+		EvaluationRun:     req.EvaluationRun,
+		Model:             req.Model,
+		Variant:           string(inferencev1alpha1.VariantCanary),
+		Window:            req.Window,
 	}
-	primaryCtx := QueryContext{
-		Namespace:       req.Namespace,
-		ModelDeployment: req.ModelDeployment,
-		Model:           req.Model,
-		Variant:         string(inferencev1alpha1.VariantPrimary),
-		Window:          req.Window,
-	}
+	primaryCtx := canaryCtx
+	primaryCtx.Variant = string(inferencev1alpha1.VariantPrimary)
 
 	if checks, gated := a.gateOnTraffic(ctx, req, canaryCtx); gated {
 		return checks

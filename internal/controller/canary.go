@@ -66,6 +66,9 @@ type rollout struct {
 	// Round is this pass's analysis result, or nil if none ran.
 	Round *canary.Round
 
+	// Report records a required candidate quality decision for this revision.
+	Report *inferencev1alpha1.RolloutReport
+
 	// Active reports whether a canary Deployment should exist.
 	Active bool
 
@@ -291,6 +294,8 @@ func (r *ModelDeploymentReconciler) planCanary(
 		}
 	}
 	in = canary.Observe(in)
+	qualitySpec := md.Spec.Rollout.Canary.Analysis.QualityGate
+	evaluationRun := evaluationRunFor(in, qualitySpec != nil)
 
 	// Analysis is run ONLY when the state machine says a round is due. The
 	// alternative — querying on every reconcile — would put Prometheus in the
@@ -314,13 +319,15 @@ func (r *ModelDeploymentReconciler) planCanary(
 			}
 		}
 		if !scopePending {
-			round := r.analyse(ctx, md, plan)
+			round := r.analyse(ctx, md, state.Revision, evaluationRun)
 			in.Round = &round
 			log.V(1).Info("Analysis round", "verdict", round.Verdict, "checks", len(round.Checks))
 		}
 	}
 
 	out := canary.Next(in)
+	out, quality := r.requireCandidateQuality(ctx, md, in, out, qualitySpec, evaluationRun)
+	out.EvaluationRun = evaluationRun
 	if scopePending {
 		out.Reason = inferencev1alpha1.ReasonMetricsScopePending
 		out.Message = scopeMessage
@@ -333,6 +340,7 @@ func (r *ModelDeploymentReconciler) planCanary(
 	res := rollout{
 		Output:          out,
 		Round:           in.Round,
+		Report:          qualityRolloutReport(out, in.Round, md.Status, quality, plan.Window),
 		PrimaryReplicas: out.Primary,
 		CanaryReplicas:  out.Canary,
 		RequeueAfter:    out.RequeueAfter,
@@ -384,7 +392,7 @@ func (r *ModelDeploymentReconciler) planCanary(
 func (r *ModelDeploymentReconciler) analyse(
 	ctx context.Context,
 	md *inferencev1alpha1.ModelDeployment,
-	plan canary.Plan,
+	candidateRevision, evaluationRun string,
 ) canary.Round {
 	spec := &md.Spec.Rollout.Canary.Analysis
 	metrics := spec.ResolvedMetrics()
@@ -403,13 +411,15 @@ func (r *ModelDeploymentReconciler) analyse(
 
 	started := r.now()
 	checks := analyzer.Run(ctx, analysis.Request{
-		Namespace:       md.Namespace,
-		ModelDeployment: md.Name,
-		Model:           md.Spec.Model.Name,
-		Window:          analysis.PromDuration(spec.ResolvedWindow().Duration),
-		MinRequestRate:  spec.ResolvedMinRequestRate(),
-		MinUsageSamples: spec.ResolvedMinUsageSamples(),
-		Metrics:         metrics,
+		Namespace:         md.Namespace,
+		ModelDeployment:   md.Name,
+		CandidateRevision: candidateRevision,
+		EvaluationRun:     evaluationRun,
+		Model:             md.Spec.Model.Name,
+		Window:            analysis.PromDuration(spec.ResolvedWindow().Duration),
+		MinRequestRate:    spec.ResolvedMinRequestRate(),
+		MinUsageSamples:   spec.ResolvedMinUsageSamples(),
+		Metrics:           metrics,
 	})
 
 	round := canary.Aggregate(checks)
@@ -420,8 +430,35 @@ func (r *ModelDeploymentReconciler) analyse(
 	// outside main intact.
 	observability.RecordAnalysisRound(resourceKeyFor(md), string(round.Verdict), r.now().Sub(started))
 
-	_ = plan
 	return round
+}
+
+func evaluationRunFor(in canary.Input, enabled bool) string {
+	dep := in.Deployment
+	if !enabled || in.State.AvailableSince.IsZero() || in.State.Revision != in.TargetRevision ||
+		dep.Revision != in.TargetRevision || dep.UID == "" || dep.Generation <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s-%d", dep.UID, dep.Generation)
+}
+
+func (r *ModelDeploymentReconciler) requireCandidateQuality(
+	ctx context.Context, md *inferencev1alpha1.ModelDeployment, in canary.Input, out canary.Output,
+	spec *inferencev1alpha1.QualityGateSpec, evaluationRun string,
+) (canary.Output, *inferencev1alpha1.QualityGateResult) {
+	// Check again on approval, which can arrive after earlier evidence ages
+	// out. A persisted promotion is already committed to its handoff.
+	proposed := out.Action == canary.ActionPromote || out.Action == canary.ActionPause && in.Round != nil
+	if spec == nil || !proposed || in.State.Phase == canary.PhasePromoting {
+		return out, nil
+	}
+	identity := analysis.QueryContext{
+		Namespace: md.Namespace, ModelDeployment: md.Name, CandidateRevision: out.State.Revision, EvaluationRun: evaluationRun,
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, md.Spec.Rollout.Canary.Analysis.ResolvedTimeout().Duration)
+	defer cancel()
+	result := analysis.EvaluateQuality(checkCtx, r.providerFor(md), spec, identity, in.Now, in.State.StartedAt)
+	return canary.RequireQuality(in, out, result.Verdict, result.Message), &result
 }
 
 // resourceKeyFor identifies a ModelDeployment's operator-metric series.
@@ -489,6 +526,9 @@ func validateCanaryRouting(spec *inferencev1alpha1.ModelDeploymentSpec) error {
 		return nil
 	}
 	c := spec.Rollout.Canary
+	if err := analysis.ValidateQualityGate(c.Analysis.QualityGate); err != nil {
+		return err
+	}
 	if c.TrafficRouting.Mode == inferencev1alpha1.TrafficRoutingGatewayAPI {
 		if c.TrafficRouting.GatewayAPI == nil || c.TrafficRouting.GatewayAPI.GatewayRef.Name == "" {
 			return fmt.Errorf("GatewayAPI traffic routing requires spec.rollout.canary.trafficRouting.gatewayAPI.gatewayRef.name")
@@ -576,6 +616,7 @@ func canaryStatusFrom(out canary.Output, round *canary.Round, prev *inferencev1a
 
 	cs := &inferencev1alpha1.CanaryStatus{
 		Revision:                st.Revision,
+		EvaluationRun:           out.EvaluationRun,
 		StableRevision:          st.StableRevision,
 		FailedRevision:          st.FailedRevision,
 		DesiredWeight:           out.DesiredWeight,

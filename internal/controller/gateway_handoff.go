@@ -407,12 +407,15 @@ func deploymentReadyAt(dep *appsv1.Deployment, revision string, count int32) boo
 		dep.Status.UpdatedReplicas == count && dep.Status.ReadyReplicas == count && dep.Status.AvailableReplicas == count
 }
 
-func (r *ModelDeploymentReconciler) persistGatewayIntent(
+func (r *ModelDeploymentReconciler) persistRolloutIntent(
 	ctx context.Context, md *v1alpha1.ModelDeployment, plan rollout,
 ) error {
 	next := md.DeepCopy()
 	next.Status.Canary = canaryStatusFrom(plan.Output, plan.Round, md.Status.Canary)
-	next.Status.Canary.Gateway = plan.Gateway
+	if next.Status.Canary != nil {
+		next.Status.Canary.Gateway = plan.Gateway
+	}
+	next.Status.RolloutReports = upsertRolloutReport(md.Status.RolloutReports, plan.Report)
 	next.Status.Phase = derivePhase(false, true, false, md.Status.LastGoodRevision, plan)
 	if err := r.Status().Update(ctx, next); apierrors.IsConflict(err) {
 		return errStalePlan

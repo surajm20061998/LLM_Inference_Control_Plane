@@ -162,6 +162,7 @@ func computeStatus(
 	if status.Canary != nil && md.Spec.Rollout.Canary != nil {
 		status.Canary.Steps = int32(len(md.Spec.Rollout.Canary.StepWeights))
 	}
+	status.RolloutReports = upsertRolloutReport(prev.RolloutReports, obs.Rollout.Report)
 	status.Autoscaling = obs.Scaling.Autoscaling
 	canaryActive := setCanaryHealthy(&status, obs, md.Generation)
 	setMetricScopeReady(&status, obs, md.Generation)
@@ -192,6 +193,7 @@ func computeStatus(
 
 	setReady(&status, available, progressing, md.Generation)
 	status.Phase = derivePhase(available, progressing, stalled, status.LastGoodRevision, obs.Rollout)
+	settleRolloutReports(&status)
 
 	return status
 }
@@ -272,7 +274,8 @@ func setCanaryHealthy(
 		case inferencev1alpha1.ReasonCanaryChecksFailed:
 			cond.Status = metav1.ConditionFalse
 		case inferencev1alpha1.ReasonAnalysisError, inferencev1alpha1.ReasonAnalysisInconclusive,
-			inferencev1alpha1.ReasonInsufficientReplicas, inferencev1alpha1.ReasonMetricsScopePending:
+			inferencev1alpha1.ReasonInsufficientReplicas, inferencev1alpha1.ReasonMetricsScopePending,
+			inferencev1alpha1.ReasonCandidateQualityPending:
 			cond.Status = metav1.ConditionUnknown
 		default:
 			if out.State.Phase == canary.PhaseWaiting {
