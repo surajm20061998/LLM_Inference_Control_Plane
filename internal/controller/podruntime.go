@@ -24,12 +24,41 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
+	"k8s.io/utils/ptr"
 
 	inferencev1alpha1 "github.com/surajm20061998/LLM_Inference_Control_Plane/api/v1alpha1"
+	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/engine"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/naming"
 )
 
 const nvidiaGPU corev1.ResourceName = "nvidia.com/gpu"
+
+// BuildEngineRuntimeProbe renders a standalone conformance-test pod through the
+// serving pod builder. The caller supplies the profile without registering it
+// in the operator or changing the public engine enum.
+func BuildEngineRuntimeProbe(md *inferencev1alpha1.ModelDeployment, profile engine.Profile) (*corev1.PodSpec, error) {
+	if err := profile.Validate(&md.Spec); err != nil {
+		return nil, err
+	}
+	if err := validatePodRuntime(&md.Spec); err != nil {
+		return nil, err
+	}
+	if err := validatePlacement(md.Spec.Placement); err != nil {
+		return nil, err
+	}
+	applied, err := buildPodSpec(md, profile, inferencev1alpha1.VariantPrimary, renderOptions{})
+	if err != nil {
+		return nil, err
+	}
+	pod, err := applyConfigFrom[corev1.PodSpec](applied)
+	if err != nil {
+		return nil, err
+	}
+	pod.AutomountServiceAccountToken = ptr.To(false)
+	pod.RestartPolicy = corev1.RestartPolicyNever
+	pod.ActiveDeadlineSeconds = ptr.To(int64(1500))
+	return pod, nil
+}
 
 func validatePodRuntime(spec *inferencev1alpha1.ModelDeploymentSpec) error {
 	gpuLimit, hasLimit := spec.Engine.Resources.Limits[nvidiaGPU]

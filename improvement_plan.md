@@ -1006,6 +1006,8 @@ For each published demonstration, commit the configuration and capture script, s
 
 See the [execution record](docs/implementation-status.md#2026-12-03-multi-engine-foundation) for the initial per-revision rendering and read-only PVC delivery work.
 
+The [GPU runtime conformance commands](docs/gpu-runtime.md) render and exercise the two pinned candidates before API registration. Use the recorded image IDs, driver and model revision to close the runtime spike.
+
 ### Sprint scope and delivery order
 
 Use a two-week implementation timebox. Start with single-node NVIDIA CUDA, one GPU per serving pod, one text model per pod, and the existing shim and replica-based traffic policy. Aim for a reviewed shared foundation and two separately mergeable profiles. Enable and document each profile once its GPU checks pass. Multi-GPU and multi-node serving, disaggregation, other accelerators, advanced request types, and performance comparisons belong in subsequent work.
