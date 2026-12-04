@@ -71,7 +71,7 @@ type RolloutReport struct {
 	// +kubebuilder:validation:MaxLength=128
 	Reason string `json:"reason"`
 
-	// Quality records the aggregate external evaluation evidence and policy.
+	// Quality records the aggregate evaluation evidence and policy.
 	Quality QualityGateResult `json:"quality"`
 
 	// Operational records the most recent operational evidence that informed
@@ -82,7 +82,7 @@ type RolloutReport struct {
 
 // QualityGateResult records the aggregate result of the required evaluation.
 type QualityGateResult struct {
-	// EvaluationRun identifies the candidate Deployment incarnation evaluated.
+	// EvaluationRun identifies the specific candidate evaluation.
 	// +kubebuilder:validation:MaxLength=128
 	EvaluationRun string `json:"evaluationRun"`
 
@@ -93,6 +93,16 @@ type QualityGateResult struct {
 	// EvaluatorVersion identifies the immutable evaluator.
 	// +kubebuilder:validation:MaxLength=128
 	EvaluatorVersion string `json:"evaluatorVersion"`
+
+	// JobName identifies the controller-owned evaluator Job, when used.
+	// +optional
+	// +kubebuilder:validation:MaxLength=63
+	JobName string `json:"jobName,omitempty"`
+
+	// JobUID identifies the exact evaluator Job from which evidence was read.
+	// +optional
+	// +kubebuilder:validation:MaxLength=128
+	JobUID string `json:"jobUID,omitempty"`
 
 	// Verdict classifies the available evidence.
 	Verdict Verdict `json:"verdict"`
@@ -123,6 +133,13 @@ type QualityGateResult struct {
 	// MinimumScore is the configured lower bound for a passing evaluation.
 	// +optional
 	MinimumScore *resource.Quantity `json:"minimumScore,omitempty"`
+
+	// Scores records the named aggregate results returned by an evaluator Job.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=8
+	Scores []EvaluationScoreResult `json:"scores,omitempty"`
 
 	// CompletedAt is when the evaluator completed the run, when known.
 	// +optional

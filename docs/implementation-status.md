@@ -17,7 +17,8 @@ The original audit baseline is `69c8e35`. Work resumed on 2026-09-06 after usage
 | PR-12 pod placement and runtime | Placement and scratch volumes are revisioned. Upgraded llama.cpp served on the selected node with scratch mounts in Kind. CI passed for `2833827` | Real NVIDIA scheduling and image runtime acceptance |
 | PR-13a per-revision engine rendering | Primary and candidate each resolve their own profile from saved workload data. Mixed-engine abort after reconciler restart passes envtest with a test profile | Actual vLLM and SGLang profiles and GPU acceptance |
 | PR-13b–c GPU engine candidates | Unregistered vLLM and SGLang adapters render the pinned images through the controller pod builder. Both have an executable runtime probe | Run the probe on trusted GPU hardware, then complete API registration and rollout acceptance |
-| PR-14a candidate quality gate and reports | Required external Prometheus evidence is scoped to the candidate revision, evaluation run, dataset, and evaluator. Live Kind verified the HTTP-200 quality rejection and stable recovery | PR-14b owns the evaluator Job workflow |
+| PR-14a candidate quality gate and reports | Required external Prometheus evidence is scoped to the candidate revision, evaluation run, dataset, and evaluator. Live Kind verified the HTTP-200 quality rejection and stable recovery | — |
+| PR-14b controller-owned evaluator Jobs | Kind verified promotion after a passing Job and controller restart, rollback after a failed score, and isolation from shim counters. Runtime tests cover result validation, deadline handling, and supersession | Live evaluator storage fixture using a PVC |
 | Other PR-08–16 work | Planned | The later release gates in the plan still apply |
 
 Release evidence applies to the tested combinations. The deterministic fixture with
@@ -53,6 +54,18 @@ Prometheus also scraped a passing evaluation for a different run. The controller
 kept the candidate held until it received evidence for the current run.
 
 [Evaluation contract and reproduction commands](quality-gates.md) · [Captured rollout report](quality-gate-evidence.json)
+
+## 2026-12-04 owned evaluator Job evidence
+
+The 4/4 evaluation finished under the same Job UID after a manager replacement.
+Approval promoted the candidate to two ready primary pods. A separate candidate
+returned four HTTP 200 responses with zero correct classifications and rolled back
+to the promoted revision. The passing Job sent four requests through its dedicated
+engine Service. The shim reported 335 starts for the 335 ordinary client requests.
+Both Jobs completed with service-account token mounting disabled and received a
+one-hour TTL after their reports were durable.
+
+[Evaluator Job runbook](evaluation-jobs.md) · [Captured Kind reports](evaluation-jobs-evidence.json)
 
 ## 2026-12-03 multi-engine foundation
 

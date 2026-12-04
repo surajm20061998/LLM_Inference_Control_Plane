@@ -1,0 +1,180 @@
+{
+  "baselineCommit": "1e0a3e312ea8f7f3e39ae31b61f250e7ce19c516",
+  "workingTree": true,
+  "kubernetes": "v1.35.8",
+  "kind": "v0.33.0",
+  "prometheusChart": "kube-prometheus-stack-88.6.2",
+  "controllerImageDigest": "sha256:ccdd650da651ce542d194b25664e22e546da2cdf4e681bb0d6ef85ba63321941",
+  "controllerRuntimeImage": "docker.io/library/import-2026-12-04@sha256:23b223cd1ebaec7f56639a977e36456aa93470acc393b6ad4f112e75759b44c7",
+  "evaluatorImage": "localhost:54966/llmcp-evaluator@sha256:ae6d7e0b936ee9605f4ad488a4a7351cbc1de84b16d22c85bb06943ead65e762",
+  "datasetVersion": "classification-v1",
+  "datasetSHA256": "b2df0312b32ade1dd0b60a8fdd97fea46be8322b4d17d1a336a4b5a03eef0ac8",
+  "initialStableRevision": "6598c8f4b9",
+  "managerRestart": {
+    "managerPodBeforeUID": "d579e213-2633-471f-87b4-faaedd38045e",
+    "managerPodAfterUID": "a92d327b-3548-4d61-826b-a58b07877887",
+    "activeJobBeforeRestartUID": "543124c3-589b-4223-9c12-a931d71895ff",
+    "sameJobObservedInPassedReport": true,
+    "ttlPresentBeforeReport": false
+  },
+  "evaluationTrafficIsolation": {
+    "ordinaryCandidateRequests": 335,
+    "shimRequestStarts": 335,
+    "evaluationRequests": 4
+  },
+  "promotion": {
+    "report": {
+      "candidateRevision": "854684df5d",
+      "decision": "PromotionAllowed",
+      "operational": {
+        "checks": [
+          {
+            "name": "server-error-rate",
+            "value": "0",
+            "verdict": "Pass"
+          }
+        ],
+        "verdict": "Pass",
+        "windowEnd": "2026-12-04T22:40:08Z",
+        "windowStart": "2026-12-04T22:39:43Z"
+      },
+      "outcome": "Promoted",
+      "quality": {
+        "checkedAt": "2026-12-04T22:40:15Z",
+        "completedAt": "2026-12-04T22:39:57Z",
+        "datasetVersion": "classification-v1",
+        "evaluationRun": "1b8b6790dd082fea8a4745d03aaf605f680f19cc",
+        "evaluatorVersion": "sha256:ae6d7e0b936ee9605f4ad488a4a7351cbc1de84b16d22c85bb06943ead65e762",
+        "jobName": "llmcp-eval-eca86307ea08a9f9822787b0",
+        "jobUID": "543124c3-589b-4223-9c12-a931d71895ff",
+        "message": "The candidate met every required quality score",
+        "minimumSamples": 4,
+        "reason": "MinimumScoresMet",
+        "sampleCount": 4,
+        "scores": [
+          {
+            "minimumScore": "1",
+            "name": "accuracy",
+            "score": "1.0"
+          }
+        ],
+        "verdict": "Pass"
+      },
+      "reason": "CanaryPromoted",
+      "stableRevision": "6598c8f4b9"
+    },
+    "evaluation": {
+      "samples": 4,
+      "successfulHTTPResponses": 4,
+      "correctOutputs": 4,
+      "serviceAccountTokenMounted": false,
+      "endpoint": "http://llmcp-eval-eca86307ea08a9f9822787b0.llmcp-evaluation-check.svc:8000"
+    },
+    "job": {
+      "name": "llmcp-eval-eca86307ea08a9f9822787b0",
+      "uid": "543124c3-589b-4223-9c12-a931d71895ff",
+      "successfulPods": 1,
+      "activeDeadlineSeconds": 90,
+      "ttlSecondsAfterFinished": 3600,
+      "automountServiceAccountToken": false,
+      "terminationMessagePolicy": "File"
+    },
+    "serviceSelector": {
+      "llmcp.io/model-deployment": "ticket-classifier",
+      "llmcp.io/revision": "854684df5d",
+      "llmcp.io/variant": "canary"
+    },
+    "serviceTargetPort": "engine",
+    "terminationResult": {
+      "version": 1,
+      "runID": "1b8b6790dd082fea8a4745d03aaf605f680f19cc",
+      "sampleCount": 4,
+      "scores": {
+        "accuracy": 1
+      }
+    }
+  },
+  "rollback": {
+    "report": {
+      "candidateRevision": "5b7956875b",
+      "decision": "Rejected",
+      "operational": {
+        "checks": [
+          {
+            "name": "server-error-rate",
+            "value": "0",
+            "verdict": "Pass"
+          }
+        ],
+        "verdict": "Pass",
+        "windowEnd": "2026-12-04T22:41:24Z",
+        "windowStart": "2026-12-04T22:40:59Z"
+      },
+      "outcome": "RolledBack",
+      "quality": {
+        "checkedAt": "2026-12-04T22:41:24Z",
+        "completedAt": "2026-12-04T22:41:23Z",
+        "datasetVersion": "classification-v1",
+        "evaluationRun": "c1a6e14dbb785abf7e44ca489330e7a47dee66f7",
+        "evaluatorVersion": "sha256:ae6d7e0b936ee9605f4ad488a4a7351cbc1de84b16d22c85bb06943ead65e762",
+        "jobName": "llmcp-eval-d72484d540986e902d8c01c4",
+        "jobUID": "230a678a-cff3-499a-9e1b-a178028b5522",
+        "message": "Quality score \"accuracy\" is below its required minimum",
+        "minimumSamples": 4,
+        "reason": "BelowMinimumScore",
+        "sampleCount": 4,
+        "scores": [
+          {
+            "minimumScore": "1",
+            "name": "accuracy",
+            "score": "0.0"
+          }
+        ],
+        "verdict": "Fail"
+      },
+      "reason": "CandidateQualityRejected",
+      "stableRevision": "854684df5d"
+    },
+    "evaluation": {
+      "samples": 4,
+      "successfulHTTPResponses": 4,
+      "correctOutputs": 0,
+      "serviceAccountTokenMounted": false,
+      "endpoint": "http://llmcp-eval-d72484d540986e902d8c01c4.llmcp-evaluation-check.svc:8000"
+    },
+    "job": {
+      "name": "llmcp-eval-d72484d540986e902d8c01c4",
+      "uid": "230a678a-cff3-499a-9e1b-a178028b5522",
+      "successfulPods": 1,
+      "activeDeadlineSeconds": 90,
+      "ttlSecondsAfterFinished": 3600,
+      "automountServiceAccountToken": false,
+      "terminationMessagePolicy": "File"
+    },
+    "serviceSelector": {
+      "llmcp.io/model-deployment": "ticket-classifier",
+      "llmcp.io/revision": "5b7956875b",
+      "llmcp.io/variant": "canary"
+    },
+    "serviceTargetPort": "engine",
+    "terminationResult": {
+      "version": 1,
+      "runID": "c1a6e14dbb785abf7e44ca489330e7a47dee66f7",
+      "sampleCount": 4,
+      "scores": {
+        "accuracy": 0
+      }
+    }
+  },
+  "recovered": {
+    "samples": 4,
+    "successfulHTTPResponses": 4,
+    "correctOutputs": 4,
+    "score": 1
+  },
+  "events": [
+    "CanaryPromoted",
+    "CanaryRolledBack"
+  ],
+  "exitCode": 0
+}

@@ -18,7 +18,7 @@ LLMCP turns one `ModelDeployment` into an OpenAI-compatible inference service, t
 </div>
 
 > [!IMPORTANT]
-> **Canary gates cover serving health and optional output quality.** Built-in gates cover latency, HTTP errors, traffic evidence, queueing, and throughput. An external evaluator can supply a dataset-specific score that the candidate must pass before promotion.
+> **Canary gates cover serving health and optional output quality.** Built-in gates cover latency, HTTP errors, traffic evidence, queueing, and throughput. A controller-owned Job or external evaluator can supply a dataset-specific score that the candidate must pass before promotion.
 
 ![A live OpenAI-compatible streaming request completing through the LLMCP shim while HTTP and TTFT metrics are recorded](docs/assets/runtime-request.png)
 
@@ -122,6 +122,7 @@ sequenceDiagram
     participant C as LLMCP controller
     participant K as Kubernetes workloads
     participant P as Prometheus
+    participant J as Evaluator Job
 
     User->>API: Change model, engine, startup, or shim configuration
     C->>C: Resolve runtime defaults and record a ControllerRevision
@@ -134,16 +135,23 @@ sequenceDiagram
     C->>P: Verify resource-scoped shim identity
     C->>P: Require request-rate evidence and query checks
     P-->>C: Verdict is Pass, Fail, Inconclusive, or Error
-    opt Promotion with a required quality gate
-        C->>P: Read the external score for this candidate revision
-        P-->>C: Score, sample count, and completion time
+    opt Required quality check at promotion
+        alt Controller-owned evaluator
+            C->>J: Run the pinned evaluator against the candidate only
+            J-->>C: Completed Job with scored sample count and results
+        else External evaluator
+            C->>P: Read the result scoped to this candidate revision
+            P-->>C: Score, sample count, and completion time
+        end
     end
     alt Required checks pass
         C->>K: Advance a rung or promote candidate
     else Operational regression reaches threshold or output quality fails
         C->>K: Restore stable revision and remove candidate
         C->>API: Record failed revision and rollback Event
-    else Insufficient evidence
+    else Required quality evidence is missing or unusable
+        C->>C: Hold promotion
+    else Insufficient operational evidence
         C->>C: Follow configured inconclusive policy
     else Metrics provider failure
         C->>C: Hold and retry
@@ -243,7 +251,14 @@ The promotion test restarted the controller during an acknowledged capacity hand
 
 ### Output quality can block promotion
 
-In the Kind quality-gate demo, a support-ticket classifier returned valid JSON and HTTP 200 for all four test cases. Its HTTP error gate passed at 0%, but its categories matched **0 of 4** expected answers. The controller rejected that revision and restored the primary, which matched **4 of 4**. The per-revision report records the operational pass, quality failure, and completed rollback. [Quality-gate runbook](docs/quality-gates.md) · [Live Kind evidence](docs/quality-gate-evidence.json)
+Set `prePromotionEvaluation` to run a digest-pinned evaluator with a read-only dataset. The Job calls the candidate's engine through its own Service, keeping evaluation requests out of the shim's operational metrics. The per-revision report records the Job identity, sample count, scores, and rollout outcome.
+
+| Live Kind case | HTTP 200 responses | Correct classifications | Rollout outcome |
+|---|---:|---:|---|
+| Passing Job | 4 of 4 | 4 of 4 | Promoted after approval, with the same Job surviving a controller restart |
+| Failing Job | 4 of 4 | 0 of 4 | Rolled back to the promoted revision, which scored 4 of 4 again |
+
+The failing revision passed its HTTP error check at 0%. The score triggered rollback. During the passing run, 335 ordinary calls accounted for all 335 shim request starts, while four evaluator requests used the candidate engine directly. [Evaluator Job runbook](docs/evaluation-jobs.md) · [Live Kind evidence](docs/evaluation-jobs-evidence.json) · [External Prometheus evaluation](docs/quality-gates.md)
 
 ## Demand-aware autoscaling
 
@@ -399,7 +414,7 @@ LLMCP is an early `v1alpha1` project. Its current boundary is explicit:
 | Model sources | OCI image, per-pod Hugging Face download, and read-only mounts from prepopulated filesystem PVCs. Persistent Hub caching is planned. |
 | Service exposure | In-cluster `ClusterIP` or HTTP/HTTPS through an existing Gateway. The platform team manages listeners, certificates, and external access. |
 | Canary routing | Default replica-based distribution or independent request weights through Gateway API v1. The Gateway path has live Kind evidence with Envoy Gateway 1.10.0. |
-| Safety signals | Operational Prometheus checks, custom PromQL, and an optional required score from an external evaluator tied to the candidate revision. |
+| Safety signals | Operational Prometheus checks, custom PromQL, and optional required quality scores from a controller-owned Job or an external evaluator. |
 | Metric identity | **Implemented:** built-in decisions, recording rules, alerts, and dashboards are isolated by namespace and ModelDeployment name. This is metric isolation, not an authorization or multi-tenant security boundary; custom PromQL must use the documented identity variables. |
 | Stream throughput | **Implemented:** content-chunk rate and explicit server-reported output-token rate with a configurable usage-sample floor. Missing usage is not estimated. Deprecated `output_tokens`/TPOT series retain their original chunk-based approximation for compatibility only. |
 | Rollback history | Versioned workload snapshots preserve effective engine/shim images, startup timeout and derived runtime defaults. The v3 format records placement and scratch-volume settings. Active legacy telemetry migration requires an explicit abort. |
@@ -419,6 +434,7 @@ The researched implementation sequence is maintained in [`improvement_plan.md`](
 | [Metrics contract](docs/metrics.md) | What does each shim metric measure, and how are decisions isolated? |
 | [Weighted rollout runbook](docs/gateway-routing.md) | How do I run the fixed-capacity Gateway canary and verify rollback? |
 | [Candidate quality gates](docs/quality-gates.md) | How do I require a dataset-specific score and audit the decision? |
+| [Evaluator Jobs](docs/evaluation-jobs.md) | How do I run a pinned evaluator against a candidate before promotion? |
 | [Improvement execution status](docs/implementation-status.md) | Which researched changes are implemented and which release gates remain? |
 | [ADR 0001](docs/adr/0001-spike-closed-loop.md) | What did the feasibility spike measure? |
 | [ADR 0002](docs/adr/0002-model-weight-delivery.md) | Why package production model weights separately? |

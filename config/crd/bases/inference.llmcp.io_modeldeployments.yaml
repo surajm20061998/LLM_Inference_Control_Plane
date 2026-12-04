@@ -2152,6 +2152,174 @@ spec:
                         maximum: 100
                         minimum: 1
                         type: integer
+                      prePromotionEvaluation:
+                        description: |-
+                          PrePromotionEvaluation requires a controller-owned evaluator Job to
+                          score the ready candidate before promotion or manual approval.
+                        properties:
+                          dataset:
+                            description: Dataset is mounted read-only at /dataset
+                              in the evaluator.
+                            properties:
+                              configMap:
+                                description: ConfigMap references an immutable ConfigMap.
+                                properties:
+                                  name:
+                                    default: ""
+                                    description: |-
+                                      Name of the referent.
+                                      This field is effectively required, but due to backwards compatibility is
+                                      allowed to be empty. Instances of this type with an empty value here are
+                                      almost certainly wrong.
+                                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                    type: string
+                                type: object
+                                x-kubernetes-map-type: atomic
+                              persistentVolumeClaim:
+                                description: |-
+                                  PersistentVolumeClaim references a prepared filesystem dataset. The
+                                  owner must keep its contents immutable for the specified version.
+                                properties:
+                                  name:
+                                    default: ""
+                                    description: |-
+                                      Name of the referent.
+                                      This field is effectively required, but due to backwards compatibility is
+                                      allowed to be empty. Instances of this type with an empty value here are
+                                      almost certainly wrong.
+                                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                    type: string
+                                type: object
+                                x-kubernetes-map-type: atomic
+                              version:
+                                description: Version identifies the exact dataset
+                                  contents.
+                                maxLength: 128
+                                pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$
+                                type: string
+                            required:
+                            - version
+                            type: object
+                            x-kubernetes-validations:
+                            - message: set exactly one of configMap and persistentVolumeClaim
+                              rule: has(self.configMap) != has(self.persistentVolumeClaim)
+                          image:
+                            description: Image is the evaluator image pinned to a
+                              SHA-256 digest.
+                            maxLength: 512
+                            pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$
+                            type: string
+                          minSamples:
+                            description: MinSamples is the minimum number of scored
+                              examples the Job must report.
+                            format: int32
+                            maximum: 100000
+                            minimum: 1
+                            type: integer
+                          resources:
+                            description: Resources configures the evaluator's requests
+                              and limits.
+                            properties:
+                              claims:
+                                description: |-
+                                  Claims lists the names of resources, defined in spec.resourceClaims,
+                                  that are used by this container.
+
+                                  This field depends on the
+                                  DynamicResourceAllocation feature gate.
+
+                                  This field is immutable. It can only be set for containers.
+                                items:
+                                  description: ResourceClaim references one entry
+                                    in PodSpec.ResourceClaims.
+                                  properties:
+                                    name:
+                                      description: |-
+                                        Name must match the name of one entry in pod.spec.resourceClaims of
+                                        the Pod where this field is used. It makes that resource available
+                                        inside a container.
+                                      type: string
+                                    request:
+                                      description: |-
+                                        Request is the name chosen for a request in the referenced claim.
+                                        If empty, everything from the claim is made available, otherwise
+                                        only the result of this request.
+                                      type: string
+                                  required:
+                                  - name
+                                  type: object
+                                type: array
+                                x-kubernetes-list-map-keys:
+                                - name
+                                x-kubernetes-list-type: map
+                              limits:
+                                additionalProperties:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                description: |-
+                                  Limits describes the maximum amount of compute resources allowed.
+                                  More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                type: object
+                              requests:
+                                additionalProperties:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                description: |-
+                                  Requests describes the minimum amount of compute resources required.
+                                  If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                                  otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                                  More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                type: object
+                            type: object
+                          scores:
+                            description: |-
+                              Scores lists the named aggregate scores required for promotion. The
+                              result must supply each listed score exactly once.
+                            items:
+                              description: EvaluationScoreThreshold defines an inclusive
+                                minimum for a named score.
+                              properties:
+                                min:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: Min is a fraction greater than zero
+                                    and at most one.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                name:
+                                  description: Name is the result field's score name.
+                                  maxLength: 63
+                                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$
+                                  type: string
+                              required:
+                              - min
+                              - name
+                              type: object
+                            maxItems: 8
+                            minItems: 1
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          timeout:
+                            default: 5m
+                            description: |-
+                              Timeout bounds the evaluator Job with an active deadline. Valid values
+                              are whole seconds between 1 second and 30 minutes, inclusive.
+                            type: string
+                        required:
+                        - dataset
+                        - image
+                        - minSamples
+                        - scores
+                        type: object
                       requireApproval:
                         default: false
                         description: |-
@@ -2293,6 +2461,9 @@ spec:
                     - message: every entry in stepWeights must be between 1 and 100
                       rule: '!has(self.stepWeights) || self.stepWeights.all(w, w >=
                         1 && w <= 100)'
+                    - message: set at most one of prePromotionEvaluation and analysis.qualityGate
+                      rule: '!has(self.prePromotionEvaluation) || !has(self.analysis)
+                        || !has(self.analysis.qualityGate)'
                   maxSurge:
                     anyOf:
                     - type: integer
@@ -3110,8 +3281,8 @@ spec:
                       - RolledBack
                       type: string
                     quality:
-                      description: Quality records the aggregate external evaluation
-                        evidence and policy.
+                      description: Quality records the aggregate evaluation evidence
+                        and policy.
                       properties:
                         checkedAt:
                           description: CheckedAt is when the controller evaluated
@@ -3129,12 +3300,22 @@ spec:
                           maxLength: 128
                           type: string
                         evaluationRun:
-                          description: EvaluationRun identifies the candidate Deployment
-                            incarnation evaluated.
+                          description: EvaluationRun identifies the specific candidate
+                            evaluation.
                           maxLength: 128
                           type: string
                         evaluatorVersion:
                           description: EvaluatorVersion identifies the immutable evaluator.
+                          maxLength: 128
+                          type: string
+                        jobName:
+                          description: JobName identifies the controller-owned evaluator
+                            Job, when used.
+                          maxLength: 63
+                          type: string
+                        jobUID:
+                          description: JobUID identifies the exact evaluator Job from
+                            which evidence was read.
                           maxLength: 128
                           type: string
                         message:
@@ -3175,6 +3356,40 @@ spec:
                             that met the quality criteria.
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
+                        scores:
+                          description: Scores records the named aggregate results
+                            returned by an evaluator Job.
+                          items:
+                            description: EvaluationScoreResult records a measured
+                              score and its required minimum.
+                            properties:
+                              minimumScore:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: MinimumScore is the inclusive lower bound
+                                  used to judge this score.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              name:
+                                description: Name identifies the configured score.
+                                maxLength: 63
+                                type: string
+                              score:
+                                description: Score preserves the measured decimal
+                                  without rounding across a threshold.
+                                maxLength: 64
+                                type: string
+                            required:
+                            - minimumScore
+                            - name
+                            - score
+                            type: object
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-map-keys:
+                          - name
+                          x-kubernetes-list-type: map
                         verdict:
                           description: Verdict classifies the available evidence.
                           enum:

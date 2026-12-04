@@ -106,6 +106,7 @@ type RolloutSpec struct {
 //
 // +kubebuilder:validation:XValidation:rule="!(has(self.stepWeight) && has(self.stepWeights))",message="set at most one of stepWeight and stepWeights"
 // +kubebuilder:validation:XValidation:rule="!has(self.stepWeights) || self.stepWeights.all(w, w >= 1 && w <= 100)",message="every entry in stepWeights must be between 1 and 100"
+// +kubebuilder:validation:XValidation:rule="!has(self.prePromotionEvaluation) || !has(self.analysis) || !has(self.analysis.qualityGate)",message="set at most one of prePromotionEvaluation and analysis.qualityGate"
 type CanarySpec struct {
 	// StepWeight is the traffic share added at each step: 20 produces the
 	// ladder 20, 40, 60, ... up to MaxWeight. Defaults to 20 when unset.
@@ -151,6 +152,11 @@ type CanarySpec struct {
 	// Analysis configures the metric checks that gate each step.
 	// +optional
 	Analysis AnalysisSpec `json:"analysis,omitempty"`
+
+	// PrePromotionEvaluation requires a controller-owned evaluator Job to
+	// score the ready candidate before promotion or manual approval.
+	// +optional
+	PrePromotionEvaluation *PrePromotionEvaluationSpec `json:"prePromotionEvaluation,omitempty"`
 
 	// TrafficRouting selects how traffic is divided between the variants.
 	// +optional

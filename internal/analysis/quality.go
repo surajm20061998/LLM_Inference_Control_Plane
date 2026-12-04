@@ -132,11 +132,11 @@ func judgeQuality(
 			"Evaluation completion is outside the candidate's accepted freshness window")
 	}
 	if *result.SampleCount < spec.MinSamples {
-		return qualityVerdict(result, v1alpha1.VerdictInconclusive, "InsufficientSamples",
+		return qualityVerdict(result, v1alpha1.VerdictInconclusive, insufficientSamples,
 			fmt.Sprintf("Quality evaluation scored %d examples, fewer than the required %d", *result.SampleCount, spec.MinSamples))
 	}
 	if score < spec.MinScore.AsApproximateFloat64() {
-		return qualityVerdict(result, v1alpha1.VerdictFail, "BelowMinimumScore",
+		return qualityVerdict(result, v1alpha1.VerdictFail, belowMinimumScore,
 			fmt.Sprintf("Quality score %g is below %s with %d scored examples", score, spec.MinScore.String(), *result.SampleCount))
 	}
 	return qualityVerdict(result, v1alpha1.VerdictPass, "MinimumScoreMet", "The candidate met the required quality score")

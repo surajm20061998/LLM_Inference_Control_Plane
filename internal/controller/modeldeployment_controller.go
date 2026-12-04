@@ -23,6 +23,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -347,6 +348,9 @@ func (r *ModelDeploymentReconciler) reconcileServing(
 		if err := r.deleteCanaryDeployment(ctx, md); err != nil {
 			return plan, nil, err
 		}
+	}
+	if err := r.retireEvaluationChildren(ctx, md, plan); err != nil {
+		return plan, nil, err
 	}
 
 	r.emitRolloutEvents(md, plan)
@@ -870,6 +874,7 @@ func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// declared stalled. Filtering on generation would mean the controller
 		// never noticed its workload becoming healthy.
 		Owns(&appsv1.Deployment{}).
+		Owns(&batchv1.Job{}).
 		Owns(&corev1.Service{}).
 		Named("modeldeployment").
 		Complete(r)

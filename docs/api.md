@@ -343,6 +343,7 @@ _Appears in:_
 | `stepWeights` _integer array_ | StepWeights is an explicit, strictly increasing ladder, e.g. [5, 20, 50].<br />It overrides StepWeight and MaxWeight entirely.<br />An explicit ladder exists because a uniform step is the wrong shape for<br />most real rollouts: the interesting information arrives in the first few<br />percent of traffic, so a small first step followed by larger ones spends<br />the risk budget where it buys the most. |  | MaxItems: 20 <br />Optional: \{\} <br /> |
 | `maxWeight` _integer_ | MaxWeight is the traffic share at which the canary is promoted rather<br />than stepped further. Ignored when StepWeights is set.<br />It is deliberately below 100 by default. Once a canary is carrying half<br />the traffic and every check has passed, additional steps buy very little<br />information and cost real time; promotion at that point is a decision,<br />not a gamble. | 50 | Maximum: 100 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `analysis` _[AnalysisSpec](#analysisspec)_ | Analysis configures the metric checks that gate each step. |  | Optional: \{\} <br /> |
+| `prePromotionEvaluation` _[PrePromotionEvaluationSpec](#prepromotionevaluationspec)_ | PrePromotionEvaluation requires a controller-owned evaluator Job to<br />score the ready candidate before promotion or manual approval. |  | Optional: \{\} <br /> |
 | `trafficRouting` _[TrafficRoutingSpec](#trafficroutingspec)_ | TrafficRouting selects how traffic is divided between the variants. |  | Optional: \{\} <br /> |
 | `scale` _[CanaryScaleSpec](#canaryscalespec)_ | Scale configures candidate capacity. GatewayAPI mode can keep capacity<br />fixed across rungs. Replica mode requires proportional capacity. |  | Optional: \{\} <br /> |
 | `requireApproval` _boolean_ | RequireApproval pauses before the final promotion until an operator sets<br />the llmcp.io/promote annotation to "true".<br />The gate is on PROMOTION, not on each step. A human asked to approve<br />every 20% increment stops reading and starts clicking, which is worse<br />than no gate at all; asked once, at the point of no return, they actually<br />look. | false | Optional: \{\} <br /> |
@@ -432,6 +433,59 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `llamacpp` | EngineLlamaCPP runs llama.cpp's llama-server.<br /> |
+
+
+#### EvaluationDatasetRef
+
+
+
+EvaluationDatasetRef identifies one version of a same-namespace dataset.
+
+
+
+_Appears in:_
+- [PrePromotionEvaluationSpec](#prepromotionevaluationspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `version` _string_ | Version identifies the exact dataset contents. |  | MaxLength: 128 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:-]*$` <br />Required: \{\} <br /> |
+| `configMap` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core)_ | ConfigMap references an immutable ConfigMap. |  | Optional: \{\} <br /> |
+| `persistentVolumeClaim` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core)_ | PersistentVolumeClaim references a prepared filesystem dataset. The<br />owner must keep its contents immutable for the specified version. |  | Optional: \{\} <br /> |
+
+
+#### EvaluationScoreResult
+
+
+
+EvaluationScoreResult records a measured score and its required minimum.
+
+
+
+_Appears in:_
+- [QualityGateResult](#qualitygateresult)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name identifies the configured score. |  | MaxLength: 63 <br /> |
+| `score` _string_ | Score preserves the measured decimal without rounding across a threshold. |  | MaxLength: 64 <br /> |
+| `minimumScore` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | MinimumScore is the inclusive lower bound used to judge this score. |  |  |
+
+
+#### EvaluationScoreThreshold
+
+
+
+EvaluationScoreThreshold defines an inclusive minimum for a named score.
+
+
+
+_Appears in:_
+- [PrePromotionEvaluationSpec](#prepromotionevaluationspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the result field's score name. |  | MaxLength: 63 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:-]*$` <br />Required: \{\} <br /> |
+| `min` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | Min is a fraction greater than zero and at most one. |  | Required: \{\} <br /> |
 
 
 #### GatewayAPIRoutingSpec
@@ -732,6 +786,28 @@ _Appears in:_
 | `runtimeClassName` _string_ | RuntimeClassName refers to an existing Kubernetes RuntimeClass. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
 
 
+#### PrePromotionEvaluationSpec
+
+
+
+PrePromotionEvaluationSpec defines the required evaluator Job and the
+quality policy its result must meet.
+
+
+
+_Appears in:_
+- [CanarySpec](#canaryspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `image` _string_ | Image is the evaluator image pinned to a SHA-256 digest. |  | MaxLength: 512 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]\{64\}$` <br />Required: \{\} <br /> |
+| `dataset` _[EvaluationDatasetRef](#evaluationdatasetref)_ | Dataset is mounted read-only at /dataset in the evaluator. |  | Required: \{\} <br /> |
+| `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#resourcerequirements-v1-core)_ | Resources configures the evaluator's requests and limits. |  | Optional: \{\} <br /> |
+| `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | Timeout bounds the evaluator Job with an active deadline. Valid values<br />are whole seconds between 1 second and 30 minutes, inclusive. | 5m | Optional: \{\} <br /> |
+| `minSamples` _integer_ | MinSamples is the minimum number of scored examples the Job must report. |  | Maximum: 100000 <br />Minimum: 1 <br />Required: \{\} <br /> |
+| `scores` _[EvaluationScoreThreshold](#evaluationscorethreshold) array_ | Scores lists the named aggregate scores required for promotion. The<br />result must supply each listed score exactly once. |  | MaxItems: 8 <br />MinItems: 1 <br />Required: \{\} <br /> |
+
+
 #### PrometheusRuleSpec
 
 
@@ -763,9 +839,11 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `evaluationRun` _string_ | EvaluationRun identifies the candidate Deployment incarnation evaluated. |  | MaxLength: 128 <br /> |
+| `evaluationRun` _string_ | EvaluationRun identifies the specific candidate evaluation. |  | MaxLength: 128 <br /> |
 | `datasetVersion` _string_ | DatasetVersion identifies the immutable evaluation dataset. |  | MaxLength: 128 <br /> |
 | `evaluatorVersion` _string_ | EvaluatorVersion identifies the immutable evaluator. |  | MaxLength: 128 <br /> |
+| `jobName` _string_ | JobName identifies the controller-owned evaluator Job, when used. |  | MaxLength: 63 <br />Optional: \{\} <br /> |
+| `jobUID` _string_ | JobUID identifies the exact evaluator Job from which evidence was read. |  | MaxLength: 128 <br />Optional: \{\} <br /> |
 | `verdict` _[Verdict](#verdict)_ | Verdict classifies the available evidence. |  | Enum: [Pass Fail Inconclusive Error] <br /> |
 | `reason` _string_ | Reason explains the verdict in a machine-readable form. |  | MaxLength: 128 <br /> |
 | `message` _string_ | Message summarizes the evaluation for an operator. |  | MaxLength: 256 <br />Optional: \{\} <br /> |
@@ -773,6 +851,7 @@ _Appears in:_
 | `score` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | Score is the reported fraction of examples that met the quality criteria. |  | Optional: \{\} <br /> |
 | `minimumSamples` _integer_ | MinimumSamples is the sample floor required by the gate. |  | Minimum: 1 <br /> |
 | `minimumScore` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#quantity-resource-api)_ | MinimumScore is the configured lower bound for a passing evaluation. |  | Optional: \{\} <br /> |
+| `scores` _[EvaluationScoreResult](#evaluationscoreresult) array_ | Scores records the named aggregate results returned by an evaluator Job. |  | MaxItems: 8 <br />Optional: \{\} <br /> |
 | `completedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | CompletedAt is when the evaluator completed the run, when known. |  | Optional: \{\} <br /> |
 | `checkedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | CheckedAt is when the controller evaluated the result. |  |  |
 
@@ -853,7 +932,7 @@ _Appears in:_
 | `decision` _[RolloutReportDecision](#rolloutreportdecision)_ | Decision records the controller's action at the promotion gate. |  | Enum: [Held AwaitingApproval PromotionAllowed Rejected] <br /> |
 | `outcome` _[RolloutReportOutcome](#rolloutreportoutcome)_ | Outcome records the completed serving transition, when observed. |  | Enum: [Promoted RolledBack] <br />Optional: \{\} <br /> |
 | `reason` _string_ | Reason identifies why the controller took its decision. |  | MaxLength: 128 <br /> |
-| `quality` _[QualityGateResult](#qualitygateresult)_ | Quality records the aggregate external evaluation evidence and policy. |  |  |
+| `quality` _[QualityGateResult](#qualitygateresult)_ | Quality records the aggregate evaluation evidence and policy. |  |  |
 | `operational` _[RolloutOperationalEvidence](#rolloutoperationalevidence)_ | Operational records the most recent operational evidence that informed<br />the decision. It is omitted when there has been no analysis round. |  | Optional: \{\} <br /> |
 
 

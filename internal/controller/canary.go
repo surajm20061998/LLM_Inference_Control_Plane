@@ -294,7 +294,8 @@ func (r *ModelDeploymentReconciler) planCanary(
 		}
 	}
 	in = canary.Observe(in)
-	qualitySpec := md.Spec.Rollout.Canary.Analysis.QualityGate
+	wanted := md.Spec.Rollout.Canary
+	qualitySpec := wanted.Analysis.QualityGate
 	evaluationRun := evaluationRunFor(in, qualitySpec != nil)
 
 	// Analysis is run ONLY when the state machine says a round is due. The
@@ -326,8 +327,8 @@ func (r *ModelDeploymentReconciler) planCanary(
 	}
 
 	out := canary.Next(in)
-	out, quality := r.requireCandidateQuality(ctx, md, in, out, qualitySpec, evaluationRun)
-	out.EvaluationRun = evaluationRun
+	out, quality := r.requireCandidateQuality(ctx, md, in, out, wanted, evaluationRun)
+	out.EvaluationRun = reportedEvaluationRun(md, out, quality, wanted, evaluationRun)
 	if scopePending {
 		out.Reason = inferencev1alpha1.ReasonMetricsScopePending
 		out.Message = scopeMessage
@@ -444,12 +445,19 @@ func evaluationRunFor(in canary.Input, enabled bool) string {
 
 func (r *ModelDeploymentReconciler) requireCandidateQuality(
 	ctx context.Context, md *inferencev1alpha1.ModelDeployment, in canary.Input, out canary.Output,
-	spec *inferencev1alpha1.QualityGateSpec, evaluationRun string,
+	spec *inferencev1alpha1.CanarySpec, evaluationRun string,
 ) (canary.Output, *inferencev1alpha1.QualityGateResult) {
 	// Check again on approval, which can arrive after earlier evidence ages
 	// out. A persisted promotion is already committed to its handoff.
 	proposed := out.Action == canary.ActionPromote || out.Action == canary.ActionPause && in.Round != nil
-	if spec == nil || !proposed || in.State.Phase == canary.PhasePromoting {
+	if !proposed || in.State.Phase == canary.PhasePromoting {
+		return out, nil
+	}
+	if spec.PrePromotionEvaluation != nil {
+		result := r.evaluateCandidateJob(ctx, md, spec.PrePromotionEvaluation, out.State.Revision, evaluationRunFor(in, true))
+		return canary.RequireQuality(in, out, result.Verdict, result.Message), &result
+	}
+	if spec.Analysis.QualityGate == nil {
 		return out, nil
 	}
 	identity := analysis.QueryContext{
@@ -457,8 +465,21 @@ func (r *ModelDeploymentReconciler) requireCandidateQuality(
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, md.Spec.Rollout.Canary.Analysis.ResolvedTimeout().Duration)
 	defer cancel()
-	result := analysis.EvaluateQuality(checkCtx, r.providerFor(md), spec, identity, in.Now, in.State.StartedAt)
+	result := analysis.EvaluateQuality(checkCtx, r.providerFor(md), spec.Analysis.QualityGate, identity, in.Now, in.State.StartedAt)
 	return canary.RequireQuality(in, out, result.Verdict, result.Message), &result
+}
+
+func reportedEvaluationRun(
+	md *inferencev1alpha1.ModelDeployment, out canary.Output, result *inferencev1alpha1.QualityGateResult,
+	spec *inferencev1alpha1.CanarySpec, externalRun string,
+) string {
+	if result != nil {
+		return result.EvaluationRun
+	}
+	if spec.PrePromotionEvaluation != nil && md.Status.Canary != nil && md.Status.Canary.Revision == out.State.Revision {
+		return md.Status.Canary.EvaluationRun
+	}
+	return externalRun
 }
 
 // resourceKeyFor identifies a ModelDeployment's operator-metric series.
@@ -526,6 +547,12 @@ func validateCanaryRouting(spec *inferencev1alpha1.ModelDeploymentSpec) error {
 		return nil
 	}
 	c := spec.Rollout.Canary
+	if c.PrePromotionEvaluation != nil && c.Analysis.QualityGate != nil {
+		return fmt.Errorf("configure either prePromotionEvaluation or analysis.qualityGate")
+	}
+	if err := analysis.ValidatePrePromotionEvaluation(c.PrePromotionEvaluation); err != nil {
+		return err
+	}
 	if err := analysis.ValidateQualityGate(c.Analysis.QualityGate); err != nil {
 		return err
 	}

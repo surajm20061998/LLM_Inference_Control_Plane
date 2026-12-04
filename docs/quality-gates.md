@@ -1,6 +1,6 @@
 # Candidate quality gates
 
-A canary can return HTTP 200 while producing the wrong result. For example, a support-ticket classifier can return valid JSON with an incorrect category. LLMCP can require a score from an external evaluator before approving or promoting the candidate. HTTP error, latency, and traffic checks continue to run on the serving path.
+A canary can return HTTP 200 while producing the wrong result. For example, a support-ticket classifier can return valid JSON with an incorrect category. LLMCP can require a score from an external Prometheus evaluation before approving or promoting the candidate. HTTP error, latency, and traffic checks continue to run on the serving path. To run the evaluator in the cluster as part of the rollout, use a controller-owned Job. [Evaluator Jobs](evaluation-jobs.md)
 
 ## Configure the gate
 
