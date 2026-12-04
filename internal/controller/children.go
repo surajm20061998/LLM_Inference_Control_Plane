@@ -19,7 +19,6 @@ package controller
 import (
 	"encoding/json"
 	"fmt"
-	"path"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -28,7 +27,6 @@ import (
 	appsv1ac "k8s.io/client-go/applyconfigurations/apps/v1"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
-	"k8s.io/utils/ptr"
 
 	inferencev1alpha1 "github.com/surajm20061998/LLM_Inference_Control_Plane/api/v1alpha1"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/engine"
@@ -37,27 +35,6 @@ import (
 )
 
 const (
-	// modelMountPath is where the model volume is mounted in the engine
-	// container. It is fixed rather than user-controlled so that the path the
-	// engine is pointed at is always predictable, regardless of where the file
-	// happened to live inside the model image.
-	modelMountPath = "/models"
-
-	// modelStagingPath is where the SAME volume is mounted in the init
-	// container that populates it.
-	//
-	// It must differ from modelMountPath. A volume mount shadows whatever the
-	// image already has at that path, so mounting the (empty) model volume over
-	// the model image's own directory would hide the very files being copied —
-	// and with the CRD's default source path of /models/model.gguf the copy
-	// would additionally degenerate into copying a file onto itself. Staging
-	// elsewhere keeps the image's own filesystem visible to `cp`.
-	modelStagingPath = "/mnt/model"
-
-	// modelInitContainerName is the init container that copies model weights
-	// out of the model image and into the shared volume.
-	modelInitContainerName = "model-init"
-
 	// defaultRevisionHistoryLimit bounds how many ReplicaSets the child
 	// Deployment retains. Our own rollback history lives in ControllerRevisions,
 	// so the Deployment's ReplicaSet history is only useful for debugging.
@@ -75,13 +52,6 @@ const (
 	nonRootUID int64 = 65532
 	nonRootGID int64 = 65532
 )
-
-// runtimeModelPath is the absolute in-container path the engine will read the
-// model from. The basename is preserved from the source so that engines which
-// sniff a file extension still behave, and so the path is recognisable in logs.
-func runtimeModelPath(src *inferencev1alpha1.ImageModelSource) string {
-	return path.Join(modelMountPath, path.Base(src.Path))
-}
 
 // desiredChildren is everything the controller applies for one ModelDeployment.
 type desiredChildren struct {
@@ -146,14 +116,27 @@ type variantPlan struct {
 // rendered and the caller is responsible for removing any canary that exists.
 func buildChildren(
 	md *inferencev1alpha1.ModelDeployment,
-	prof engine.Profile,
 	primary variantPlan,
 	canary *variantPlan,
 	opts renderOptions,
 ) (desiredChildren, error) {
-	primaryMD := withSpec(md, primary.Spec)
+	// The shared Service is rendered from the live spec. Keep both its
+	// backends and the live target on the shim during an engine switch,
+	// including when a failed candidate has already been removed.
+	switchingEngines := primary.Spec.Engine.Type != md.Spec.Engine.Type ||
+		(canary != nil && canary.Spec.Engine.Type != md.Spec.Engine.Type)
+	if switchingEngines && (!md.Spec.Serving.ShimEnabled() || !primary.Spec.Serving.ShimEnabled() ||
+		(canary != nil && !canary.Spec.Serving.ShimEnabled())) {
+		return desiredChildren{}, fmt.Errorf("engine changes require the serving shim on both the stable and target revisions")
+	}
 
-	dep, err := buildDeployment(primaryMD, prof, primary.Revision,
+	primaryMD := withSpec(md, primary.Spec)
+	primaryProfile, err := engine.Get(primaryMD.Spec.Engine.Type)
+	if err != nil {
+		return desiredChildren{}, fmt.Errorf("resolving engine for primary revision %s: %w", primary.Revision, err)
+	}
+
+	dep, err := buildDeployment(primaryMD, primaryProfile, primary.Revision,
 		inferencev1alpha1.VariantPrimary, primary.Replicas, opts)
 	if err != nil {
 		return desiredChildren{}, fmt.Errorf("rendering the primary variant: %w", err)
@@ -174,7 +157,11 @@ func buildChildren(
 	}
 
 	canaryMD := withSpec(md, canary.Spec)
-	canaryDep, err := buildDeployment(canaryMD, prof, canary.Revision,
+	canaryProfile, err := engine.Get(canaryMD.Spec.Engine.Type)
+	if err != nil {
+		return desiredChildren{}, fmt.Errorf("resolving engine for canary revision %s: %w", canary.Revision, err)
+	}
+	canaryDep, err := buildDeployment(canaryMD, canaryProfile, canary.Revision,
 		inferencev1alpha1.VariantCanary, canary.Replicas, opts)
 	if err != nil {
 		return desiredChildren{}, fmt.Errorf("rendering the canary variant: %w", err)
@@ -294,23 +281,15 @@ func progressDeadlineSeconds(md *inferencev1alpha1.ModelDeployment) int32 {
 	return secs
 }
 
-// buildPodSpec assembles the serving pod: model delivery, then the engine.
-//
-// The two implemented model sources deliver weights in opposite directions, and
-// the difference is confined to this function. An image source PUSHES: an init
-// container copies the file onto the shared volume before the engine starts, so
-// the engine sees a ready file and needs no network. A huggingFace source PULLS:
-// there is no init container at all, and the engine downloads into the same
-// volume itself, because llama.cpp already implements Hub downloads and
-// reimplementing that in an init container would mean owning retry, resume and
-// checksum logic that upstream has already written.
+// buildPodSpec assembles the serving pod from the model delivery plan and the
+// selected engine profile.
 func buildPodSpec(
 	md *inferencev1alpha1.ModelDeployment,
 	prof engine.Profile,
 	variant inferencev1alpha1.Variant,
 	opts renderOptions,
 ) (*corev1ac.PodSpecApplyConfiguration, error) {
-	modelPath, cacheDir, initContainers, err := buildModelDelivery(md)
+	delivery, err := buildModelDelivery(md.Spec.Model.Source)
 	if err != nil {
 		return nil, err
 	}
@@ -318,8 +297,8 @@ func buildPodSpec(
 	built, err := prof.Build(engine.BuildContext{
 		MD:        md,
 		Variant:   variant,
-		ModelPath: modelPath,
-		CacheDir:  cacheDir,
+		ModelPath: delivery.modelPath,
+		CacheDir:  delivery.cacheDir,
 		Threads:   engine.ThreadsFor(&md.Spec, 1),
 		Port:      naming.EnginePort,
 	})
@@ -328,6 +307,11 @@ func buildPodSpec(
 	}
 
 	engineContainer := built.Container
+	engineContainer.VolumeMounts = append(engineContainer.VolumeMounts, corev1.VolumeMount{
+		Name:      engine.ModelVolumeName,
+		MountPath: modelMountPath,
+		ReadOnly:  delivery.cacheDir == "",
+	})
 	withProbes(&engineContainer, built.HealthPath, md)
 
 	engineAC, err := applyConfigFrom[corev1ac.ContainerApplyConfiguration](engineContainer)
@@ -341,6 +325,7 @@ func buildPodSpec(
 	// too, but it would leave the shim answering health checks for several
 	// minutes while a model image is still being copied — reporting a variant
 	// as merely "not ready yet" when it has not begun to exist.
+	initContainers := delivery.initContainers
 	if md.Spec.Serving.ShimEnabled() {
 		shimAC, convErr := applyConfigFrom[corev1ac.ContainerApplyConfiguration](
 			buildShimContainer(md, variant, built.HealthPath, opts.shimImage()))
@@ -370,82 +355,7 @@ func buildPodSpec(
 				WithType(corev1.SeccompProfileTypeRuntimeDefault))).
 		WithInitContainers(initContainers...).
 		WithContainers(engineAC).
-		WithVolumes(corev1ac.Volume().
-			WithName(engine.ModelVolumeName).
-			WithEmptyDir(corev1ac.EmptyDirVolumeSource())), nil
-}
-
-// buildModelDelivery resolves how weights reach the pod for the configured
-// model source.
-//
-// It returns at most one of modelPath and cacheDir. modelPath names a file that
-// will already exist when the engine starts; cacheDir names a writable
-// directory the engine is expected to download into. Which one is set is what
-// tells the engine profile whether to mount the model volume read-only, so
-// returning both — or neither, for an implemented source — would be a bug.
-func buildModelDelivery(
-	md *inferencev1alpha1.ModelDeployment,
-) (modelPath, cacheDir string, initContainers []*corev1ac.ContainerApplyConfiguration, err error) {
-	src := md.Spec.Model.Source
-
-	switch {
-	case src.Image != nil:
-		initAC, convErr := applyConfigFrom[corev1ac.ContainerApplyConfiguration](
-			buildModelInitContainer(src.Image))
-		if convErr != nil {
-			return "", "", nil, fmt.Errorf("converting model init container: %w", convErr)
-		}
-		return runtimeModelPath(src.Image), "", []*corev1ac.ContainerApplyConfiguration{initAC}, nil
-
-	case src.HuggingFace != nil:
-		// No init container: the engine is the downloader. The volume is still
-		// an emptyDir, so weights are re-fetched on every pod start — that cost
-		// is the documented trade-off of this source, and is why the image
-		// source is the recommended one.
-		return "", modelMountPath, nil, nil
-
-	default:
-		// CEL enforces exactly-one-of on the union and the engine profile
-		// rejects sources it cannot serve, so reaching here means a source was
-		// added to the API without being wired up. Failing loudly beats
-		// emitting a pod with no weights, which would fail its startup probe
-		// several minutes later with nothing pointing at the cause.
-		return "", "", nil, fmt.Errorf(
-			"no implemented model source in .spec.model.source: " +
-				"set .image or .huggingFace")
-	}
-}
-
-// buildModelInitContainer copies model weights out of the model image into the
-// shared volume before the engine starts.
-//
-// The model ships as its own OCI image rather than being baked into the engine
-// image, so that a model change and an engine change are independently
-// deployable — which is what will later allow either to be canaried on its own.
-//
-// This requires the model image to provide a `cp` binary, so model images are
-// built on a minimal shell base (busybox) rather than `scratch`.
-func buildModelInitContainer(src *inferencev1alpha1.ImageModelSource) corev1.Container {
-	// Copy into the staging mount, under the same basename the engine will
-	// later read from modelMountPath.
-	dest := path.Join(modelStagingPath, path.Base(src.Path))
-
-	return corev1.Container{
-		Name:            modelInitContainerName,
-		Image:           src.Image,
-		ImagePullPolicy: src.PullPolicy,
-		Command:         []string{"cp", src.Path, dest},
-		VolumeMounts: []corev1.VolumeMount{{
-			Name:      engine.ModelVolumeName,
-			MountPath: modelStagingPath,
-		}},
-		SecurityContext: &corev1.SecurityContext{
-			AllowPrivilegeEscalation: ptr.To(false),
-			ReadOnlyRootFilesystem:   ptr.To(true),
-			RunAsNonRoot:             ptr.To(true),
-			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-		},
-	}
+		WithVolumes(delivery.volume), nil
 }
 
 // withProbes attaches health probes to the engine container.

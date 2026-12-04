@@ -17,8 +17,8 @@ limitations under the License.
 // Package engine is the seam between the operator's control logic and the
 // inference servers it runs. Everything that is true of llama.cpp but not of
 // vLLM — flag spellings, health endpoint, which model sources it can consume —
-// lives behind the Profile interface, so that adding an engine is a new file in
-// this package and no edit anywhere else.
+// lives behind the Profile interface. The controller owns storage delivery and
+// probe construction, and profiles translate those inputs to engine settings.
 //
 // # Byte-stability
 //
@@ -47,10 +47,7 @@ import (
 	v1alpha1 "github.com/surajm20061998/LLM_Inference_Control_Plane/api/v1alpha1"
 )
 
-// ModelVolumeName is the pod volume the model file is mounted from. The
-// controller creates and populates this volume (from an image, a PVC, or an
-// emptyDir an init container downloads into); a profile only mounts it, so that
-// how weights arrive stays independent of which engine consumes them.
+// ModelVolumeName is the pod volume the controller mounts for the engine.
 const ModelVolumeName = "model"
 
 // ContainerName is the name of the engine container in every pod template.
@@ -68,26 +65,20 @@ type BuildContext struct {
 	// not write to it.
 	MD *v1alpha1.ModelDeployment
 
-	// Variant says which side of a rollout this container serves. Profiles
-	// generally ignore it — a canary must run the same engine configuration as
-	// its primary or the comparison between them is meaningless — but it is
-	// available for engines that genuinely need it.
+	// Variant says which side of a rollout this container serves. The engine
+	// configuration comes from that variant's recorded revision.
 	Variant v1alpha1.Variant
 
-	// ModelPath is the absolute in-container path to the model file, or "" when
-	// the engine fetches its own weights.
+	// ModelPath is the absolute path to a local file or directory in the
+	// model mount. It is empty when the engine fetches its own weights.
 	ModelPath string
 
 	// CacheDir is a writable directory on the model volume that an engine may
 	// download weights into. It is set only when the engine fetches its own
 	// weights (ModelPath == ""), and is empty otherwise.
 	//
-	// The two fields are deliberately mutually exclusive rather than one field
-	// with a mode flag: they imply opposite mount permissions. A pre-populated
-	// model directory is mounted read-only, which is what lets the engine run
-	// with a read-only root filesystem and no write capability anywhere; a
-	// download directory cannot be. Keeping the distinction in the type means a
-	// profile cannot accidentally ask for a writable mount it does not need.
+	// Both paths are resolved by the controller, which adds the volume mount.
+	// Profiles use the paths to set arguments and environment variables.
 	CacheDir string
 
 	// Threads is the resolved worker-thread count. It is computed once by the
@@ -103,7 +94,8 @@ type BuildContext struct {
 
 // BuildResult is a profile's output.
 type BuildResult struct {
-	// Container is the fully-formed engine container, minus probes.
+	// Container is the engine container before the controller adds probes and
+	// the shared model volume mount.
 	Container corev1.Container
 
 	// HealthPath is the HTTP path that reports engine readiness, e.g.

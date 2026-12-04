@@ -63,6 +63,9 @@ func resolvedRevisionSpec(
 			image.PullPolicy = corev1.PullIfNotPresent
 		}
 	}
+	if pvc := resolved.Model.Source.PersistentVolumeClaim; pvc != nil && pvc.ReadOnly == nil {
+		pvc.ReadOnly = ptr.To(true)
+	}
 
 	if resolved.Engine.Type == "" {
 		resolved.Engine.Type = prof.Type()

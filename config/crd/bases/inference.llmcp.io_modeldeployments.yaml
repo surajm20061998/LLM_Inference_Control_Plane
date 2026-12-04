@@ -635,20 +635,24 @@ spec:
                       persistentVolumeClaim:
                         description: |-
                           PersistentVolumeClaim mounts weights from an existing PVC.
-                          Not implemented yet.
+                          It must be a filesystem claim in the same namespace as the ModelDeployment.
                         properties:
                           claimName:
                             description: ClaimName is the PVC to mount.
                             minLength: 1
                             type: string
                           path:
-                            description: Path is the absolute path to the model file
-                              within the volume.
+                            description: |-
+                              Path is the absolute path within the volume to the model file or directory
+                              required by the engine. llama.cpp expects a GGUF file. Publish new weights
+                              at a new path and retain old paths for rollbacks. Changing files in place
+                              does not change the workload revision.
                             pattern: ^/.*
                             type: string
                           readOnly:
                             default: true
-                            description: ReadOnly mounts the volume read-only.
+                            description: ReadOnly must be true. Prepare weights on
+                              the claim before deploying.
                             type: boolean
                         required:
                         - claimName

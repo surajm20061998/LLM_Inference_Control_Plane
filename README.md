@@ -244,11 +244,18 @@ flowchart LR
         hub[Hub repository + file] -->|llama.cpp download| cache[Pod-local emptyDir cache]
     end
 
+    subgraph PVC[Existing persistent volume claim]
+        claim[Prepopulated GGUF file] -->|read-only mount| local[Model path under /models]
+    end
+
     volume --> engine1[llama.cpp]
     cache --> engine2[llama.cpp]
+    local --> engine3[llama.cpp]
 ```
 
-OCI delivery is deterministic, cacheable by the container runtime, and usable offline. Hugging Face delivery is convenient for exploration but each new pod downloads into ephemeral storage. The model-source rendering is in [`buildModelDelivery`](internal/controller/children.go); PVC delivery is represented in the API but is not implemented by the llama.cpp profile.
+OCI delivery copies the file from a versioned image. Hugging Face delivery downloads a specific file into ephemeral storage for each pod. For a prepopulated filesystem PVC in the same namespace, set `spec.model.source.persistentVolumeClaim.claimName` and `path`. For example, `/snapshots/v1/model.gguf` on the claim appears at `/models/snapshots/v1/model.gguf` in the engine container. [Model delivery renderer](internal/controller/modeldelivery.go)
+
+Use a new path for new weights and retain old paths for rollback. The operator mounts the claim read-only and leaves its lifecycle to you. Make sure the serving user can read the file and that the storage driver's access mode allows stable and canary pods to mount it wherever they are scheduled.
 
 ## Five-minute quick start
 
@@ -352,7 +359,7 @@ LLMCP is an early `v1alpha1` project. Its current boundary is explicit:
 | Capability | Current state |
 |---|---|
 | Inference engine | **Implemented:** llama.cpp. The deterministic fake engine is test infrastructure, not a public engine type. |
-| Model sources | **Implemented:** OCI image and Hugging Face download. **Not implemented:** PVC mount and persistent Hub cache. |
+| Model sources | OCI image, per-pod Hugging Face download, and read-only mounts from prepopulated filesystem PVCs. Persistent Hub caching is planned. |
 | Service exposure | **Implemented:** in-cluster `ClusterIP`. **Not implemented:** public ingress or Gateway ownership. |
 | Canary routing | **Implemented:** approximate replica-based distribution behind one Service. **Not implemented:** exact request-level weights. |
 | Safety signals | **Implemented:** operational Prometheus metrics and custom PromQL. **Not implemented:** semantic evaluation or shadow traffic. |

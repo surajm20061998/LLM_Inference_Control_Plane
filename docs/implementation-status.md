@@ -12,13 +12,36 @@ The original audit baseline is `69c8e35`. Work resumed on 2026-09-06 after usage
 | PR-05 stream telemetry | Usage-aware tokens, chunk/inter-chunk telemetry and bounded SSE parsing implemented | Live dashboard capture |
 | PR-06 monitoring resync | Periodic discovery and owned-resource repair implemented; guarded suite 09 and its dedicated CI job are authored and linted | First live late-install/drift CI run |
 | PR-07 exposure and customer evidence | Display-only observed request share, a genuine local request capture, grounded README diagrams and Mermaid CI gate implemented | Prometheus dashboard captures and full live R1 Chainsaw evidence |
-| PR-08–16 | Not started | The later release gates in the plan still apply |
+| PR-10 PVC model delivery | Prepopulated read-only files and directories render through the shared delivery code. Real llama.cpp served from a filesystem PVC on single-node Kind | Multi-node shared-storage and rollout acceptance |
+| PR-13a per-revision engine rendering | Primary and candidate each resolve their own profile from saved workload data. Mixed-engine abort after reconciler restart passes envtest with a test profile | Actual vLLM and SGLang profiles and GPU acceptance |
+| Other PR-08–16 work | Planned | The later release gates in the plan still apply |
 
 Implementation is not a release claim. A fakeengine test does not establish real-engine,
 GPU, Gateway, or shared-storage support. Exact verification commands and outcomes will
 be recorded here as they finish. Installer-owned dashboard ConfigMaps remain managed by
 Kustomize; per-ModelDeployment reconciliation repairs its owned ServiceMonitor and
 PrometheusRule only.
+
+## 2026-12-03 multi-engine foundation
+
+The controller resolves the stable and candidate profiles from their own revisions.
+The model renderer supplies each engine with a local artifact path or a writable cache
+directory, and attaches the matching pod volumes. The existing revision format records
+the PVC name and path. Publish new model versions at different paths and keep older
+paths for rollback.
+
+`make test`, `make lint`, Mermaid rendering and Chainsaw schema validation passed.
+The mixed-profile envtest verifies the saved engine image, command, readiness probe,
+shim health path and PVC mount through an abort after a reconciler restart. In a
+single-node Kind cluster, the pinned llama.cpp image served normal and streaming chat
+requests with Qwen3 weights from OCI, Hugging Face and a prepopulated PVC. The PVC also
+served after a pod restart and remained bound after its ModelDeployment was deleted.
+
+All eight standard Chainsaw suites passed on the updated controller in Kind with
+Prometheus. The optional monitoring resync suite also passed in its own disposable
+cluster. The workflow's streaming check measured a p95 TTFT-to-duration ratio of
+0.20 against its limit of 0.50. Regenerating the CRD, RBAC, deepcopy code and API
+reference reproduced their previous checksums.
 
 ## Current verification record
 

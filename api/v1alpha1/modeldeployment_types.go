@@ -130,7 +130,7 @@ type ModelSourceSpec struct {
 	HuggingFace *HuggingFaceModelSource `json:"huggingFace,omitempty"`
 
 	// PersistentVolumeClaim mounts weights from an existing PVC.
-	// Not implemented yet.
+	// It must be a filesystem claim in the same namespace as the ModelDeployment.
 	// +optional
 	PersistentVolumeClaim *PVCModelSource `json:"persistentVolumeClaim,omitempty"`
 }
@@ -185,12 +185,15 @@ type PVCModelSource struct {
 	// +kubebuilder:validation:MinLength=1
 	ClaimName string `json:"claimName"`
 
-	// Path is the absolute path to the model file within the volume.
+	// Path is the absolute path within the volume to the model file or directory
+	// required by the engine. llama.cpp expects a GGUF file. Publish new weights
+	// at a new path and retain old paths for rollbacks. Changing files in place
+	// does not change the workload revision.
 	// +required
 	// +kubebuilder:validation:Pattern=`^/.*`
 	Path string `json:"path"`
 
-	// ReadOnly mounts the volume read-only.
+	// ReadOnly must be true. Prepare weights on the claim before deploying.
 	// +optional
 	// +kubebuilder:default=true
 	ReadOnly *bool `json:"readOnly,omitempty"`

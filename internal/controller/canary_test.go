@@ -34,10 +34,91 @@ import (
 
 	inferencev1alpha1 "github.com/surajm20061998/LLM_Inference_Control_Plane/api/v1alpha1"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/analysis"
+	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/engine"
 	llmcpmetrics "github.com/surajm20061998/LLM_Inference_Control_Plane/internal/metrics"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/naming"
+	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/revision"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/test/helpers"
 )
+
+// The fixture lives only in the registry used by this test process. Its type
+// appears in a saved revision, so the installed public CRD enum stays intact.
+type directoryProfileFixture struct{ engine.Profile }
+
+func (directoryProfileFixture) Type() inferencev1alpha1.EngineType { return "test-directory-engine" }
+
+func (p directoryProfileFixture) Build(bc engine.BuildContext) (engine.BuildResult, error) {
+	built, err := p.Profile.Build(bc)
+	if err != nil {
+		return engine.BuildResult{}, err
+	}
+	built.Container.Command = []string{"directory-server"}
+	built.Container.Args = []string{"--model-dir", bc.ModelPath}
+	built.HealthPath = "/directory-ready"
+	return built, nil
+}
+
+var _ = Describe("Per-revision engine selection", func() {
+	It("keeps a historical engine and model mount through canary abort and reconciler restart", func() {
+		h := newCanaryHarness()
+		md := mdtCreate(helpers.NewModelDeployment(h.name, h.namespace, helpers.WithReplicas(5), helpers.WithCanary()))
+
+		llama, err := engine.Get(inferencev1alpha1.EngineLlamaCPP)
+		Expect(err).NotTo(HaveOccurred())
+		stableProfile := directoryProfileFixture{Profile: llama}
+		if _, err := engine.Get(stableProfile.Type()); err != nil {
+			engine.Register(stableProfile)
+		}
+		stable := md.DeepCopy()
+		stable.Spec.Engine.Type = stableProfile.Type()
+		stable.Spec.Engine.Image = "example.com/llmcp/directory-engine:v1"
+		stable.Spec.Model.Source = inferencev1alpha1.ModelSourceSpec{
+			PersistentVolumeClaim: &inferencev1alpha1.PVCModelSource{ClaimName: fixtureModelClaim, Path: "/snapshots/stable"},
+		}
+		resolved := resolvedRevisionSpec(stable, stableProfile, renderOptions{})
+		snapshot, err := revision.NewSnapshot(&resolved)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(h.r.recordRevision(ctx, md, snapshot.Revision, snapshot.Raw)).To(Succeed())
+		migrationSetStatus(md, inferencev1alpha1.ModelDeploymentStatus{
+			Phase: inferencev1alpha1.PhaseAvailable, StableRevision: snapshot.Revision, LastGoodRevision: snapshot.Revision,
+		})
+
+		assertStable := func() {
+			GinkgoHelper()
+			dep := mdtGetDeployment(h.primaryKey)
+			Expect(dep.Spec.Template.Labels[naming.LabelRevision]).To(Equal(snapshot.Revision))
+			pod := dep.Spec.Template.Spec
+			Expect(pod.Containers[0].Image).To(Equal(stable.Spec.Engine.Image))
+			Expect(pod.Containers[0].Command).To(Equal([]string{"directory-server"}))
+			Expect(pod.Containers[0].Args).To(Equal([]string{"--model-dir", "/models/snapshots/stable"}))
+			Expect(pod.Containers[0].ReadinessProbe.HTTPGet.Path).To(Equal("/directory-ready"))
+			Expect(pod.InitContainers).To(HaveLen(1))
+			Expect(pod.InitContainers[0].Args).To(ContainElement("--health-path=/directory-ready"))
+			Expect(pod.Volumes[0].PersistentVolumeClaim.ClaimName).To(Equal(fixtureModelClaim))
+			Expect(pod.Containers[0].VolumeMounts[0].ReadOnly).To(BeTrue())
+		}
+
+		h.reconcile()
+		assertStable()
+		candidate := mdtGetDeployment(h.canaryKey).Spec.Template.Spec
+		Expect(candidate.Containers[0].Image).To(Equal(helpers.FixtureEngineImage))
+		Expect(candidate.Containers[0].Args).To(ContainElement("-m"))
+		Expect(candidate.Containers[0].ReadinessProbe.HTTPGet.Path).To(Equal(engine.LlamaCPPHealthPath))
+		Expect(candidate.Volumes[0].EmptyDir).NotTo(BeNil())
+		Expect(mdtGetService(types.NamespacedName{Namespace: h.namespace, Name: naming.Service(h.name)}).
+			Spec.Ports[0].TargetPort.StrVal).To(Equal(naming.PortNameHTTP))
+
+		current := mdtGet(h.mdKey)
+		current.Annotations = map[string]string{naming.AnnoAbort: annotationEnabled}
+		Expect(k8sClient.Update(ctx, current)).To(Succeed())
+		restarted := mdtNewReconciler()
+		restarted.Discovery = proberWith(false)
+		mdtReconcile(restarted, h.mdKey)
+		Expect(h.canaryExists()).To(BeFalse())
+		Expect(mdtGet(h.mdKey).Status.Phase).To(Equal(inferencev1alpha1.PhaseRollingBack))
+		assertStable()
+	})
+})
 
 // canaryHarness drives a canary rollout deterministically.
 //

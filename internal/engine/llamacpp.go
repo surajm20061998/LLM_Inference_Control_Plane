@@ -18,7 +18,6 @@ package engine
 
 import (
 	"errors"
-	"path"
 	"strconv"
 	"strings"
 
@@ -98,13 +97,8 @@ func (llamaCPP) DefaultImage() string { return LlamaCPPDefaultImage }
 
 // Validate implements Profile.
 //
-// It rejects the model sources this engine cannot serve yet. The union members
-// exist in the API from day one so the schema never has to change shape, which
-// means the "not built yet" answer has to be given here, at admission-adjacent
-// time, rather than by a pod that mysteriously never starts. The wording says
-// "not implemented" rather than "unsupported" deliberately: the difference
-// between "this will never work" and "this is not built yet" is the difference
-// between a user redesigning their setup and a user waiting for a release.
+// The Hub path requires a pinned GGUF filename. For local artifacts the
+// controller resolves the file path and llama-server verifies the model data.
 func (llamaCPP) Validate(spec *v1alpha1.ModelDeploymentSpec) error {
 	if spec == nil {
 		return errors.New("llamacpp: nil spec")
@@ -114,11 +108,6 @@ func (llamaCPP) Validate(spec *v1alpha1.ModelDeploymentSpec) error {
 	}
 
 	src := spec.Model.Source
-
-	if src.PersistentVolumeClaim != nil {
-		return errors.New("llamacpp: model source .spec.model.source.persistentVolumeClaim is not implemented yet; " +
-			"use .spec.model.source.image or .spec.model.source.huggingFace")
-	}
 
 	if hf := src.HuggingFace; hf != nil {
 		// A Hub repository holds every quantisation of a model side by side —
@@ -136,9 +125,9 @@ func (llamaCPP) Validate(spec *v1alpha1.ModelDeploymentSpec) error {
 		return nil
 	}
 
-	if src.Image == nil {
+	if src.Image == nil && src.PersistentVolumeClaim == nil {
 		return errors.New("llamacpp: one of .spec.model.source.image or " +
-			".spec.model.source.huggingFace is required")
+			".spec.model.source.huggingFace or .spec.model.source.persistentVolumeClaim is required")
 	}
 
 	return nil
@@ -185,7 +174,6 @@ func (p llamaCPP) Build(bc BuildContext) (BuildResult, error) {
 			Protocol:      corev1.ProtocolTCP,
 		}},
 		Env:             llamaCPPEnv(spec, bc.CacheDir),
-		VolumeMounts:    llamaCPPVolumeMounts(bc.ModelPath, bc.CacheDir),
 		Resources:       *spec.Engine.Resources.DeepCopy(),
 		SecurityContext: hardenedSecurityContext(),
 	}
@@ -323,35 +311,6 @@ func ensureTrailingSlash(dir string) string {
 		return dir
 	}
 	return dir + "/"
-}
-
-// llamaCPPVolumeMounts mounts the model volume when there is a model file.
-//
-// The mount point is the model file's PARENT directory, not the file itself:
-// Kubernetes mounts volumes at directories, and GGUF models split across
-// multiple shards live as siblings that llama.cpp opens by scanning that
-// directory. Read-only both because weights are never written and because it
-// keeps the mount compatible with ReadOnlyRootFilesystem below.
-func llamaCPPVolumeMounts(modelPath, cacheDir string) []corev1.VolumeMount {
-	switch {
-	case modelPath != "":
-		return []corev1.VolumeMount{{
-			Name:      ModelVolumeName,
-			MountPath: path.Dir(modelPath),
-			ReadOnly:  true,
-		}}
-	case cacheDir != "":
-		// Writable, necessarily: this is the directory the engine downloads
-		// into. It is the ONLY writable path in the container — the root
-		// filesystem stays read-only — so a compromised engine can still not
-		// modify its own binary.
-		return []corev1.VolumeMount{{
-			Name:      ModelVolumeName,
-			MountPath: cacheDir,
-		}}
-	default:
-		return nil
-	}
 }
 
 // hardenedSecurityContext returns the restricted-profile security context every

@@ -540,7 +540,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `image` _[ImageModelSource](#imagemodelsource)_ | Image mounts model weights from an OCI image.<br />This is the recommended source: it is deterministic, layer-cached by the<br />container runtime, works fully offline, and decouples the model's version<br />from the engine's — which is what allows a model change and an engine<br />change to be rolled out independently. |  | Optional: \{\} <br /> |
 | `huggingFace` _[HuggingFaceModelSource](#huggingfacemodelsource)_ | HuggingFace downloads weights from the Hugging Face Hub at pod start.<br />Convenient, but startup is non-deterministic, every replica re-downloads<br />on every restart, and it is subject to upstream availability and rate<br />limits. |  | Optional: \{\} <br /> |
-| `persistentVolumeClaim` _[PVCModelSource](#pvcmodelsource)_ | PersistentVolumeClaim mounts weights from an existing PVC.<br />Not implemented yet. |  | Optional: \{\} <br /> |
+| `persistentVolumeClaim` _[PVCModelSource](#pvcmodelsource)_ | PersistentVolumeClaim mounts weights from an existing PVC.<br />It must be a filesystem claim in the same namespace as the ModelDeployment. |  | Optional: \{\} <br /> |
 
 
 #### ModelSpec
@@ -599,8 +599,8 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `claimName` _string_ | ClaimName is the PVC to mount. |  | MinLength: 1 <br />Required: \{\} <br /> |
-| `path` _string_ | Path is the absolute path to the model file within the volume. |  | Pattern: `^/.*` <br />Required: \{\} <br /> |
-| `readOnly` _boolean_ | ReadOnly mounts the volume read-only. | true | Optional: \{\} <br /> |
+| `path` _string_ | Path is the absolute path within the volume to the model file or directory<br />required by the engine. llama.cpp expects a GGUF file. Publish new weights<br />at a new path and retain old paths for rollbacks. Changing files in place<br />does not change the workload revision. |  | Pattern: `^/.*` <br />Required: \{\} <br /> |
+| `readOnly` _boolean_ | ReadOnly must be true. Prepare weights on the claim before deploying. | true | Optional: \{\} <br /> |
 
 
 #### Phase

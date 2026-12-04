@@ -7,6 +7,8 @@
 
 **Start with [the executable delivery program](#15-executable-delivery-program), then [the PR specifications](#16-pr-specifications).** Sections 1–11 explain the problems and design rationale. Sections 15–19 define the execution order, implementation contracts, upgrade behavior, verification commands, and customer demonstrations. Where the earlier proposals leave alternatives open, the execution program supplies a recommended choice for review.
 
+The [SGLang and vLLM sprint plan](#20-sglang-and-vllm-sprint-plan) expands the R3 engine work and records the current multi-engine audit separately from the original baseline.
+
 ## 1. Product statement to preserve
 
 LLMCP is a Kubernetes-native release-safety and elasticity controller for self-hosted, OpenAI-compatible LLM inference.
@@ -435,9 +437,9 @@ Risks that must be designed explicitly:
 
 This is a roadmap, not a README claim.
 
-### G1. vLLM engine profile
+### G1. vLLM and SGLang engine profiles
 
-Implement a second `engine.Profile` that supplies:
+Implement one `engine.Profile` for each new engine. The sprint plan in section 20 gives the shared rollout changes, engine-specific contracts and test matrix. Each profile supplies:
 
 - a pinned image or digest policy;
 - OpenAI-compatible server arguments;
@@ -634,8 +636,8 @@ The PR identifiers below are planned work packages, not existing GitHub PRs. Siz
 | R2 | 09a–c | Gateway API resources, routing state, and real integration tests | 03, 04, 07 | L |
 | R2 | 10 | Existing-PVC model delivery | 04 | M |
 | R2 | 11 | Persistent, revision-pinned Hub delivery | 10 | L |
-| R3: second-engine release | 12 | Placement, GPU and runtime-volume contract | 04, 10 | M |
-| R3 | 13 | vLLM profile and real GPU rollout demonstration | 05, 11, 12 | L |
+| R3: multi-engine release | 12 | Placement, GPU and runtime-volume contract | 04, 10 | M |
+| R3 | 13a–c | Per-revision engine rendering, vLLM and SGLang profiles, real GPU acceptance | 05, 11, 12 | L |
 | R4: model-quality evidence | 14a–b | External semantic gates, then evaluation Jobs | 02, 04; variant Services from 09a for Jobs | L |
 | R4 | 15 | Opt-in sampled shadow evaluation | 09, 14 | L |
 | R4 | 16a–c | Activation spike, bounded activator, scale-to-zero integration | 09, 11, 12 | L |
@@ -834,17 +836,19 @@ Extend BuildResult only as needed for named, controller-validated writable runti
 
 **Tests/exit:** deterministic pod rendering, placement-triggered canary/rollback, CPU/GPU selectors, unschedulable conditions, and engine-specific runtime volume limits. A real GPU-node smoke test is required for GPU support claims.
 
-### PR-13 — Add vLLM as a real second engine
+### PR-13 — Add vLLM and SGLang
+
+Section 20 breaks this package into shared rendering, individual profiles and release acceptance. The vLLM design below informs the corresponding profile work.
 
 **Files:** engine enum, new `internal/engine/vllm.go` and tests, registry in `internal/engine/engine.go`, model-delivery handling, docs, samples, GPU CI workflow.
 
-1. Register a stateless profile with a build/digest-pinned image and version-specific CLI fixture. Map the resolved model directory/repository, served-model name, engine port, context length, and scheduler concurrency through authoritative fields. Reject reserved overrides as in PR-04; reject GGUF-only source combinations that the selected profile does not support.
-2. Expand model delivery from a single copied file to an explicit file-or-directory artifact contract. Support a pinned Hub snapshot and a prepopulated PVC directory first; add OCI directory packaging/copying so the documented source matrix is explicit. Do not pass the existing placeholder GGUF OCI sample to vLLM.
-3. Use the documented `/health` probe and retain the shim for canonical operational metrics. Scrape `/metrics` for engine diagnostics. The [vLLM online-serving documentation](https://docs.vllm.ai/en/latest/serving/online_serving/) establishes these endpoints and OpenAI-compatible serving; exact flags and runtime requirements must be pinned to the image chosen in this PR.
-4. Validate the relationship between vLLM scheduler capacity and the shim's estimated queue depth. Continuous batching is not identical to llama.cpp slots; keep queue estimates labeled as estimates, and provide a measured concurrency-based autoscaling sample until the queue model is calibrated.
+1. Register a deterministic profile for each engine with a digest-pinned image and version-specific CLI fixture. Give the operator authoritative fields for model location, alias, engine port, context length and scheduler limits. Reject reserved overrides and incompatible artifact formats.
+2. Use the shared file-or-directory artifact contract. Start with a prepopulated PVC directory and add pinned Hub delivery through PR-11. Treat OCI directory packaging as a separate support-matrix entry with its own fixture.
+3. Verify probes and native metrics on the pinned images and retain the shim for canonical operational metrics. The upstream online-serving docs establish the HTTP contracts to test. [vLLM online serving](https://docs.vllm.ai/en/latest/serving/online_serving/), [SGLang server arguments](https://docs.sglang.io/docs/advanced_features/server_arguments)
+4. Calibrate how the new schedulers affect observed request concurrency. Keep estimated queue depth out of GPU rollout and scaling decisions until real load tests validate its interpretation.
 5. Run real inference on a GPU runner with a small licensed model and enough capacity for primary plus candidate. Keep fakeengine tests for fast state-machine coverage, but publish the real-engine result separately.
 
-**Exit:** OpenAI chat streaming, cancellation, readiness/warm-up, canonical metrics, a good candidate promotion, an injected operational regression rollback, and offline PVC restart work on the documented GPU/image combination. Engine switch rollback restores both the old artifact format and engine. A normal laptop kind run is not accepted as GPU evidence.
+**Exit.** Show OpenAI chat streaming, cancellation, readiness, scoped metrics, a healthy candidate promotion, rollback after an injected operational regression, and offline PVC restart on each documented GPU/image combination. Verify that an engine switch rollback restores the previous artifact and engine. Use the GPU lane for GPU evidence.
 
 ### PR-14a–b — Gate promotion on attributable evaluation results
 
@@ -972,7 +976,7 @@ The implementation program uses the following defaults so work can start after r
 | Gateway ownership | Own route and backend Services; reference user Gateway | Verify one pinned controller and handoff surge/drain limits |
 | Revision format | Versioned payload with legacy decoder and effective runtime inputs | Existing-history upgrade fixture is mandatory |
 | Persistent artifacts | Existing user PVC; immutable snapshot/path; explicit downloader | Concurrent downloads and shared-driver behavior must be measured |
-| Second engine | vLLM behind the same shim | Real GPU runner, model-directory support and queue-model calibration |
+| Additional engines | vLLM and SGLang behind the same shim | Per-revision engine rendering, real GPU runner, model-directory support and queue-model calibration |
 | Evaluation result | External metrics first; bounded Job termination result next | Truncation, stale-run rejection and evidence completeness tests |
 | Scale to zero | Spike KEDA compatibility; otherwise demand-only LLMCP activator | Exactly one replica writer; bounded cold-start behavior |
 
@@ -988,10 +992,63 @@ The unresolved items are bounded experiments with exit criteria in their PRs, no
 | Platform team installs monitoring after serving starts | Create ModelDeployment first, install CRDs/operator later | Registration and metric recovery without editing the workload spec | R1 |
 | Platform needs traffic percentages independent of GPU count | Fixed one-pod candidate behind weighted Gateway | Configured and measured 25/50/75 shares, statistical tolerance, and safe handoff; expose capacity limits | R2 |
 | Restricted-network deployment reuses model storage | Prepopulate PVC/cache, restart with Hub unavailable | Model payload is reused, serving recovers, old revision remains recoverable | R2 |
-| GPU platform deploys vLLM under the same release policy | Pinned vLLM/model/GPU configuration; introduce an operational regression | Same canonical gates work with a second actual engine | R3 |
+| GPU platform changes serving engines under the same release policy | Pinned vLLM and SGLang configurations behind one client-facing model alias. Introduce a candidate regression and then try a healthy revision | Capture variant engine identity, comparable shim metrics, rollback and promotion on real GPU workloads | R3 |
 | Domain assistant produces fast but unacceptable answers | Fixed dataset/evaluator; candidate fails configured quality threshold | Promotion held/rejected for that versioned dataset; no general hallucination-free claim | R4 |
 | Low-traffic service saves idle serving capacity | Idle to zero, then issue simultaneous streaming requests | Activation wait, bounded queue, response/error outcomes, and long-stream drain behavior | R4 |
 
 For each published demonstration, commit the configuration and capture script, save sanitized machine-readable measurements, and build figures from that run. A complete release has install instructions, a supported-version/source matrix, upgrade and rollback instructions, and captions that explain what the figures actually measure.
 
 **First execution batch after review:** PR-01 → PR-02 → PR-03, then finish PR-04–07 for R1. This delivers a presentable, defensible operational-safety alpha before committing to the larger Gateway, GPU, evaluation, and activation work.
+
+## 20. SGLang and vLLM sprint plan
+
+**Planning baseline · 2026-12-03 · `54f5346`.** Give platform teams a choice of three engines behind one `ModelDeployment` and one in-cluster OpenAI-compatible chat endpoint. Preserve the serving URL and model alias during a canary. Prove that the operator can promote a healthy GPU candidate or restore the previous engine and model artifact when the candidate regresses.
+
+See the [execution record](docs/implementation-status.md#2026-12-03-multi-engine-foundation) for the initial per-revision rendering and read-only PVC delivery work.
+
+### Sprint scope and delivery order
+
+Use a two-week implementation timebox. Start with single-node NVIDIA CUDA, one GPU per serving pod, one text model per pod, and the existing shim and replica-based traffic policy. Aim for a reviewed shared foundation and two separately mergeable profiles. Enable and document each profile once its GPU checks pass. Multi-GPU and multi-node serving, disaggregation, other accelerators, advanced request types, and performance comparisons belong in subsequent work.
+
+| Work package | Target | Deliverable and acceptance |
+|---|---|---|
+| Day 1–2 · Runtime spike | Select the supported images, GPU and model | Boot each pinned image as the intended non-root user with a read-only root filesystem and explicit writable mounts. Capture image digest, CLI help, GPU/driver/CUDA compatibility, chat template, startup time, probe and metrics behavior. Start with a small common instruct model. [Qwen2.5-0.5B-Instruct model card](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) |
+| Day 2–5 · Shared foundation | PR-10/11/12 slices and PR-13a | Build a read-only model-directory path, constrained GPU pod rendering and per-revision engine selection. Get golden llama.cpp rendering and mixed-engine envtests green before opening either enum. Use a prepopulated PVC for the first GPU smoke tests. |
+| Day 5–8 · Profiles | PR-13b for vLLM and PR-13c for SGLang | Work in parallel after the shared contracts land. Implement validation, deterministic container construction and tests for each profile. Add a sample and its GPU CI matrix entry in the same change that exposes the engine type. |
+| Day 8–10 · Release evidence | Run the acceptance matrix and demo | Exercise real inference and canary recovery, record the supported combinations and update README, API reference, demo and upgrade docs. Carry over any unverified engine or source combination without promoting it into the support matrix. |
+
+Day-one prerequisites are an isolated GPU Kubernetes cluster, its installed [GPU device plugin](https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/), enough quota for concurrent stable and candidate pods plus the configured promotion surge, and a filesystem PVC for the smoke fixture. The original PR-10–12 release gates still apply. A GPU smoke run using a prepopulated directory can proceed before persistent Hub caching is complete. If the GPU lane or storage prerequisites slip, land the independently verified foundation and defer the affected capability claims.
+
+### Change impact and implementation contracts
+
+| Area | Change to make | Compatibility check |
+|---|---|---|
+| API and engine profiles | Add `vllm` and `sglang` alongside the existing default `llamacpp`. Put engine-specific defaults, validation and launch arguments behind `engine.Profile`. Keep the `engine` container name and port stable. Reject `threads` for the GPU profiles when authored explicitly and give each engine clear source and resource validation errors. | Validate at the CRD and reconciliation layers as appropriate. Include table tests for enum/registry parity, omitted defaults and same-object reconcile stability. Generate CRDs and docs from Go markers. [Engine API](api/v1alpha1/engine_types.go), [engine interface](internal/engine/engine.go) |
+| Pod rendering and rollback | Resolve the profile from **each materialized revision's** `Engine.Type`. At the sprint baseline, `renderRollout` passed one profile from the live spec to both Deployments. Add an envtest where the primary and candidate render different commands, images, probes and storage, then roll back and recover the stable engine after a reconciler restart. Keep the shared Service compatible with both revisions by requiring the shim on both sides of an engine switch. | Preserve stable bytes for old llama.cpp workloads. Unknown profile or missing snapshot must fail before child apply. Freeze all new pod-affecting inputs in revision history, including placement, source revision, effective image, probe/runtime settings and scheduler defaults. Preserve v1/v2 decoding and byte-stable existing v2 identities. If a new payload shape is needed, version it and test upgrade/downgrade explicitly. [Rollout rendering](internal/controller/modeldeployment_controller.go), [pod rendering](internal/controller/children.go), [revision encoding](internal/revision/hash.go) |
+| Model artifacts | Give the renderer a file-or-directory contract plus explicit mount/write behavior. Preserve llama.cpp's single-file OCI copy and native Hub cache. Give GPU profiles a read-only local safetensors directory with tokenizer, config and a supported chat template. Start with an immutable prepopulated PVC directory, then feed an immutable Hub snapshot from the PR-11 downloader. Give either source an explicit artifact identity to hash. | Validate path containment, filesystem layout and access modes for overlapping pods. Keep old artifacts available for rollback. An unbound `WaitForFirstConsumer` claim must reach scheduling. Test bad/missing data and integrity independently of download retries. Add OCI model-directory delivery only when verified in its own fixture. [Model source API](api/v1alpha1/modeldeployment_types.go), [PV access modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) |
+| GPU runtime and probes | Use existing `engine.resources` for one GPU per pod and add the bounded PR-12 placement and volume fields needed by the tested images. Mount writable temporary/cache directories and a size-limited memory-backed `/dev/shm` when required. Designate startup, readiness and liveness endpoints per profile. Feed the shim the readiness endpoint and measure its cost under load. | Confirm pod security contexts and volume permissions on the actual image. Preserve the existing llama.cpp pod and probes. Use actionable pending/timeout status for lack of GPUs or a stuck startup. Test that preloaded models can restart with Hub egress unavailable. [vLLM Docker runtime](https://docs.vllm.ai/en/latest/deployment/docker/), [vLLM on Kubernetes](https://docs.vllm.ai/en/latest/deployment/k8s/), [SGLang server source](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/entrypoints/http_server.py) |
+| Request and metric contract | Keep the shim as the source of request rate, 5xx, duration, TTFT and reported usage. Poll for fresh scoped series and allow a full analysis window. Add native `/metrics` diagnostics per engine while preserving existing llama.cpp relabeling. Scope by namespace, ModelDeployment and variant. Keep engine-native scheduler/KV metrics separate from automated decisions. | Test exact selectors, same model alias across namespaces, streaming usage and absent usage. The current queue estimator is based on in-flight requests minus configured concurrency. Require `metric: concurrency` when built-in autoscaling is enabled for GPU profiles. Reject built-in queue-depth scaling and canary checks involving a GPU profile until calibrated. [Shim metrics](cmd/shim/metrics.go), [built-in queries](internal/analysis/builtin.go), [vLLM metrics](https://docs.vllm.ai/en/stable/design/metrics/), [SGLang server arguments](https://docs.sglang.io/docs/advanced_features/server_arguments) |
+
+Resolve profile-specific defaults before hashing. The current v2 encoder requires a resolved thread count, so omit that requirement only for new engine variants or put their workload data in a new revision format. Test omitted `threads` on both GPU profiles and explicit `threads` on llama.cpp. Keep each variant pinned to its recorded engine for the duration of an evidence window and use the same client alias on both sides. Keep raw custom PromQL under the user's control and document how it should scope comparisons. [Default resolution](internal/controller/revision_snapshot.go), [revision validation](internal/revision/hash.go), [query rendering](internal/analysis/builtin.go)
+
+### Profile contracts to verify on the pinned images
+
+| Contract | vLLM | SGLang |
+|---|---|---|
+| Launch and model | Official `vllm/vllm-openai` release image. Render the pinned image's `vllm serve` entrypoint contract with the local model directory. | Official `lmsysorg/sglang` release image. Launch `python -m sglang.launch_server` with `--model-path` set to the local model directory. |
+| Model name and limits | Map the stable client alias to `--served-model-name`, context to `--max-model-len` and the initial scheduler budget to `--max-num-seqs`. A batch sequence cap needs separate measurement from HTTP concurrency. | Map the stable client alias to `--served-model-name`, context to `--context-length` and the scheduler budget to `--max-running-requests`. |
+| Probes and metrics | Validate `/health` and `/metrics`. Use a generation-aware readiness endpoint only if the pinned build implements it and the saturation check supports its cost. | Enable `--enable-metrics`. Confirm the pinned release's readiness behavior under cold start and saturation, including which health route submits a generation request. |
+| Auth and overrides | Verify `VLLM_API_KEY` via `SecretKeyRef` on the selected version and check the resulting auth and probe behavior. | Verify a Secret-backed mechanism against the selected version. Treat the public `--api-key` flag as a CLI contract and keep raw credentials out of process arguments. Reject an unsupported `apiKeySecretRef` with a clear condition. |
+
+For both profiles, reserve authoritative model, alias, bind/port, concurrency, auth, cache, metrics and topology settings. Reject overrides via `ExtraArgs` and `Env`, including aliases and alternate config-file paths that can bypass validation. During an engine switch, validate consistent client authentication on both variants before serving the candidate. Use internal-only fixtures and keep credentials and request bodies out of evidence artifacts. Treat the upstream docs as starting points and commit a version-specific fixture from each selected image. [vLLM CLI](https://docs.vllm.ai/en/stable/cli/serve/), [vLLM environment variables](https://docs.vllm.ai/en/stable/configuration/env_vars/), [SGLang CLI](https://docs.sglang.io/docs/advanced_features/server_arguments), [SGLang quickstart](https://github.com/sgl-project/sglang/blob/main/docs/docs/get-started/quickstart.mdx)
+
+### Test and CI plan
+
+| Lane | Cases | Required evidence |
+|---|---|---|
+| Unit and envtest on every PR | Defaults, CLI aliases, reserved args and env, validation, Secret references, deterministic pod manifests, fixture SSE with usage present and absent, wrong-format artifact, unavailable profile and lost revision. Exercise `llamacpp → vllm` and `vllm → sglang` through promotion, rejection, restart and rollback. | `make manifests generate api-docs`, `make lint-fix`, `make lint`, `make test`, `make chainsaw-lint` and generated-file checks. Preserve existing llama.cpp manifests and golden history fixtures. |
+| Existing Kind and Prometheus workflows | Run the existing CPU fixtures, including suites 03/04/07/08 and the separate 09 lane. Add a mixed-profile controller integration fixture using test images if envtest leaves a Service or metrics wiring gap. Poll for rollout state and scoped samples. | Publish workflow links and fixture diagnostics. CPU fixtures cover reconcile behavior and metric isolation. |
+| Trusted GPU smoke for each engine | Test `/v1/models`, ordinary chat, streamed chat with usage requested and omitted, incremental content, cancellation, bounded admission and malformed inputs through the Service. Test cold start, restart, missing model, GPU scheduling failure, authenticated access where supported, and Prometheus scraping and SLO rules. | Record exact image/model digests, hardware and driver, Kubernetes version, sample count, startup/stream timing, `ModelDeployment` conditions, and sanitized Prometheus query outputs. Run via manual dispatch on a trusted ref using an isolated runner. [GitHub self-hosted runner guidance](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners) |
+| Trusted GPU rollout and scaling | Promote a healthy engine-changing candidate with a stable model alias. Inject a candidate-only 5xx or TTFT delay using a test fixture in front of the real engine. Verify a failed verdict, rollback and unchanged stable engine image/model. Block promotion with absent samples or insufficient GPU capacity. Ramp and reduce load with bounded concurrency scaling. Run both engines through serving and rollback evidence. | Capture stable/candidate engine identities, artifact revisions, Events, readiness, sustained client responses and scoped verdict inputs. Check success and failure thresholds with request evidence. Keep timing and performance observations tied to the test configuration. |
+
+Select one explicit support row per engine and source at release. Include prereqs, pinned image/model references, a sample manifest, expected status, rollout and rollback commands, and known capacity constraints. Update the README only for rows with real-GPU evidence. The sprint demo shows the same URL and model alias while a healthy GPU candidate is promoted and a regressed candidate is rolled back. External router weighting and semantic output evaluation stay with their existing roadmap items.

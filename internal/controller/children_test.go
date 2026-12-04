@@ -18,6 +18,7 @@ package controller
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
+	"k8s.io/utils/ptr"
 
 	v1alpha1 "github.com/surajm20061998/LLM_Inference_Control_Plane/api/v1alpha1"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/engine"
@@ -42,13 +44,14 @@ const cuRevision = "abc123xy"
 // The fixture ModelDeployment's identity and its model file, shared with the
 // status tests in this package so both describe the same object.
 const (
-	cuMDName    = "demo"
-	cuNamespace = "inference"
-	cuModelPath = "/weights/qwen3.gguf"
+	cuMDName          = "demo"
+	cuNamespace       = "inference"
+	cuModelPath       = "/weights/qwen3.gguf"
+	fixtureModelClaim = "weights"
 )
 
-// cuNewMD returns a minimally valid ModelDeployment: an image model source (the
-// only implemented one) and the llama.cpp engine.
+// cuNewMD returns a minimally valid ModelDeployment with an image model source
+// and the llama.cpp engine.
 func cuNewMD() *v1alpha1.ModelDeployment {
 	return &v1alpha1.ModelDeployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -86,7 +89,7 @@ func cuProfile(t *testing.T) engine.Profile {
 // cuBuild renders the children for md, failing the test on error.
 func cuBuild(t *testing.T, md *v1alpha1.ModelDeployment) desiredChildren {
 	t.Helper()
-	children, err := buildChildren(md, cuProfile(t), singleVariant(md, cuRevision), nil, renderOptions{})
+	children, err := buildChildren(md, singleVariant(md, cuRevision), nil, renderOptions{})
 	if err != nil {
 		t.Fatalf("buildChildren: %v", err)
 	}
@@ -419,6 +422,61 @@ func TestRuntimeModelPathPreservesBasename(t *testing.T) {
 	}
 }
 
+func TestPVCModelDeliveryPaths(t *testing.T) {
+	t.Parallel()
+
+	const invalidPathField = ".path"
+	for _, tc := range []struct {
+		name     string
+		path     string
+		readOnly *bool
+		wantPath string
+		wantErr  string
+	}{
+		{name: "file", path: "/snapshots/v1/model.gguf", wantPath: "/models/snapshots/v1/model.gguf"},
+		{name: "directory", path: "/snapshots/v1", wantPath: "/models/snapshots/v1"},
+		{name: "volume root", path: "/", wantPath: modelMountPath},
+		{name: "relative path", path: "snapshots/v1", wantErr: invalidPathField},
+		{name: "traversal", path: "/snapshots/../../outside", wantErr: invalidPathField},
+		{name: "ambiguous separators", path: `/snapshots\outside`, wantErr: invalidPathField},
+		{name: "writable mount", path: "/v1/model.gguf", readOnly: ptr.To(false), wantErr: ".readOnly"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			delivery, err := buildModelDelivery(v1alpha1.ModelSourceSpec{
+				PersistentVolumeClaim: &v1alpha1.PVCModelSource{ClaimName: fixtureModelClaim, Path: tc.path, ReadOnly: tc.readOnly},
+			})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil || delivery.modelPath != tc.wantPath || delivery.cacheDir != "" || len(delivery.initContainers) != 0 {
+				t.Fatalf("expected local model path %q with no download or staging, got %#v, %v", tc.wantPath, delivery, err)
+			}
+		})
+	}
+}
+
+func TestMixedEngineRenderingFailsClosed(t *testing.T) {
+	t.Parallel()
+	md := cuNewMD()
+	primary := singleVariant(md, "stable")
+	primary.Spec.Engine.Type = "unregistered-historical-engine"
+	canary := singleVariant(md, "target")
+
+	if _, err := buildChildren(md, primary, &canary, renderOptions{}); err == nil ||
+		!strings.Contains(err.Error(), "engine for primary revision stable") {
+		t.Fatalf("expected a historical profile lookup error, got %v", err)
+	}
+	primary.Spec.Serving.Shim.Enabled = ptr.To(false)
+	if _, err := buildChildren(md, primary, &canary, renderOptions{}); err == nil ||
+		!strings.Contains(err.Error(), "require the serving shim") {
+		t.Fatalf("expected the engine switch to reject a stable variant without a shim, got %v", err)
+	}
+}
+
 func TestPodSpecDeliversModelThenRunsEngine(t *testing.T) {
 	t.Parallel()
 
@@ -495,6 +553,12 @@ func TestPodSpecDeliversModelThenRunsEngine(t *testing.T) {
 		// every pod start, so a node failure never leaves stale weights behind.
 		if vol.EmptyDir == nil {
 			t.Errorf("volume %q is not an emptyDir", engine.ModelVolumeName)
+		}
+		mounts := podSpec.Containers[0].VolumeMounts
+		if len(mounts) != 1 || cuDeref(t, mounts[0].Name, "mount.name") != engine.ModelVolumeName ||
+			cuDeref(t, mounts[0].MountPath, "mount.mountPath") != modelMountPath ||
+			!cuDeref(t, mounts[0].ReadOnly, "mount.readOnly") {
+			t.Fatalf("expected one read-only model mount at %s, got %#v", modelMountPath, mounts)
 		}
 	})
 
@@ -694,8 +758,7 @@ func TestBuildChildrenIsDeterministic(t *testing.T) {
 	// of the same spec means the controller writes a "change" on every
 	// reconcile, the watch fires, and the controller and the API server
 	// hot-loop forever without ever converging.
-	prof := cuProfile(t)
-	first, err := buildChildren(md, prof, singleVariant(md, cuRevision), nil, renderOptions{})
+	first, err := buildChildren(md, singleVariant(md, cuRevision), nil, renderOptions{})
 	if err != nil {
 		t.Fatalf("buildChildren: %v", err)
 	}
@@ -705,7 +768,7 @@ func TestBuildChildrenIsDeterministic(t *testing.T) {
 	}
 
 	for i := 1; i < 100; i++ {
-		got, err := buildChildren(md, prof, singleVariant(md, cuRevision), nil, renderOptions{})
+		got, err := buildChildren(md, singleVariant(md, cuRevision), nil, renderOptions{})
 		if err != nil {
 			t.Fatalf("buildChildren (run %d): %v", i, err)
 		}

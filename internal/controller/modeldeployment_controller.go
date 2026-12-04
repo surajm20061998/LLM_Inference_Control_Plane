@@ -243,7 +243,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// plain rolling update.
 	plan := r.planRollout(ctx, &md, rev, primaryDep, canaryDep)
 
-	desired, err := r.renderRollout(ctx, &md, prof, resolvedSpec, rev, plan)
+	desired, err := r.renderRollout(ctx, &md, resolvedSpec, rev, plan)
 	if err != nil {
 		// A build failure is a spec the controller cannot render. Retrying
 		// cannot fix it, so do not spin.
@@ -376,7 +376,6 @@ func soonest(a, b time.Duration) time.Duration {
 func (r *ModelDeploymentReconciler) renderRollout(
 	ctx context.Context,
 	md *inferencev1alpha1.ModelDeployment,
-	prof engine.Profile,
 	targetSpec inferencev1alpha1.ModelDeploymentSpec,
 	target string,
 	plan rollout,
@@ -393,7 +392,7 @@ func (r *ModelDeploymentReconciler) renderRollout(
 	}
 
 	if plan.CanaryRevision == "" || plan.CanaryReplicas <= 0 {
-		return buildChildren(md, prof, primary, nil, r.renderOptions())
+		return buildChildren(md, primary, nil, r.renderOptions())
 	}
 
 	canarySpec, err := r.specForRevision(ctx, md, target, plan.CanaryRevision, targetSpec)
@@ -406,7 +405,7 @@ func (r *ModelDeploymentReconciler) renderRollout(
 		Revision: plan.CanaryRevision,
 		Replicas: plan.CanaryReplicas,
 	}
-	return buildChildren(md, prof, primary, &canary, r.renderOptions())
+	return buildChildren(md, primary, &canary, r.renderOptions())
 }
 
 // specForRevision reconstructs the spec a revision was recorded with.

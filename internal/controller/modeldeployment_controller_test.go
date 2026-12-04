@@ -361,14 +361,13 @@ var _ = Describe("ModelDeployment controller", func() {
 	Context("when the spec is one the engine cannot serve", func() {
 		It("fails terminally without creating children", func() {
 			md := helpers.NewModelDeployment(name, namespace)
-			// Valid per the CEL union rule (exactly one source is set), but the
-			// llamacpp profile rejects it: PVC-mounted weights are not
-			// implemented. This is precisely the class of error CEL cannot
-			// express — it depends on which engine was selected.
+			// The API permits the source object, but the controller must reject
+			// writable model mounts before applying any children.
 			md.Spec.Model.Source.Image = nil
 			md.Spec.Model.Source.PersistentVolumeClaim = &inferencev1alpha1.PVCModelSource{
-				ClaimName: "weights",
+				ClaimName: fixtureModelClaim,
 				Path:      "/weights/model.gguf",
+				ReadOnly:  ptr.To(false),
 			}
 			mdtCreate(md)
 
@@ -406,12 +405,52 @@ var _ = Describe("ModelDeployment controller", func() {
 		})
 	})
 
+	Context("when the model is stored on an existing PVC", func() {
+		It("mounts a versioned model file read-only without waiting for the claim to bind", func() {
+			md := helpers.NewModelDeployment(name, namespace)
+			md.Spec.Model.Source = inferencev1alpha1.ModelSourceSpec{
+				PersistentVolumeClaim: &inferencev1alpha1.PVCModelSource{
+					ClaimName: fixtureModelClaim,
+					Path:      "/snapshots/r1/model.gguf",
+				},
+			}
+			mdtCreate(md)
+			mdtReconcile(r, mdKey)
+
+			// No claim was created in envtest. A real WaitForFirstConsumer
+			// claim could not bind until the workload used it.
+			dep := mdtGetDeployment(depKey)
+			initialRevision := dep.Spec.Template.Labels[naming.LabelRevision]
+			pod := dep.Spec.Template.Spec
+			Expect(pod.Volumes).To(HaveLen(1))
+			Expect(pod.Volumes[0].Name).To(Equal(engine.ModelVolumeName))
+			Expect(pod.Volumes[0].VolumeSource).To(Equal(corev1.VolumeSource{
+				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: fixtureModelClaim, ReadOnly: true},
+			}))
+			Expect(pod.InitContainers).To(HaveLen(1))
+			Expect(pod.InitContainers[0].Name).To(Equal(naming.ShimContainerName))
+			Expect(pod.Containers[0].VolumeMounts).To(Equal([]corev1.VolumeMount{{
+				Name: engine.ModelVolumeName, MountPath: modelMountPath, ReadOnly: true,
+			}}))
+			Expect(pod.Containers[0].Args).To(ContainElement("/models/snapshots/r1/model.gguf"))
+
+			By("recording a new path as a new revision while preserving the old path for rollback")
+			md = mdtGet(mdKey)
+			md.Spec.Model.Source.PersistentVolumeClaim.Path = "/snapshots/r2/model.gguf"
+			Expect(k8sClient.Update(ctx, md)).To(Succeed())
+			mdtReconcile(r, mdKey)
+			updated := mdtGetDeployment(depKey)
+			targetRevision := updated.Spec.Template.Labels[naming.LabelRevision]
+			Expect(targetRevision).NotTo(Equal(initialRevision))
+			Expect(updated.Spec.Template.Spec.Containers[0].Args).To(ContainElement("/models/snapshots/r2/model.gguf"))
+			restored, err := r.specForRevision(ctx, mdtGet(mdKey), targetRevision, initialRevision)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(restored.Model.Source.PersistentVolumeClaim.Path).To(Equal("/snapshots/r1/model.gguf"))
+		})
+	})
+
 	Context("when the model source is huggingFace", func() {
-		// The two implemented sources deliver weights in opposite directions,
-		// and the whole difference lives in buildModelDelivery. This asserts
-		// the shape of the pod that comes out, because getting it wrong
-		// produces a pod that starts and then fails minutes later on a
-		// permission error rather than anything that points at the cause.
+		// The engine needs a writable cache volume for native Hub downloads.
 		It("builds a pod with no init container and a writable model volume", func() {
 			md := helpers.NewModelDeployment(name, namespace)
 			md.Spec.Model.Source.Image = nil

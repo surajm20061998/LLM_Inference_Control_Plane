@@ -262,13 +262,8 @@ func TestLlamaCPPBuildContainerShape(t *testing.T) {
 	}
 
 	// Volume mount: the model file's DIRECTORY, read-only.
-	wantMounts := []corev1.VolumeMount{{
-		Name:      ModelVolumeName,
-		MountPath: "/models",
-		ReadOnly:  true,
-	}}
-	if !reflect.DeepEqual(c.VolumeMounts, wantMounts) {
-		t.Errorf("volumeMounts = %#v, want %#v", c.VolumeMounts, wantMounts)
+	if len(c.VolumeMounts) != 0 {
+		t.Errorf("Build mounted the model volume: %#v", c.VolumeMounts)
 	}
 
 	// Resources are copied through verbatim.
@@ -279,53 +274,6 @@ func TestLlamaCPPBuildContainerShape(t *testing.T) {
 	// Probes stay the controller's business.
 	if c.LivenessProbe != nil || c.ReadinessProbe != nil || c.StartupProbe != nil {
 		t.Error("Build set a probe; probe construction belongs to the controller")
-	}
-}
-
-func TestLlamaCPPBuildVolumeMountUsesParentDirectory(t *testing.T) {
-	tests := []struct {
-		name          string
-		modelPath     string
-		wantMountPath string
-		wantNoMount   bool
-	}{
-		{name: "default path", modelPath: testModelPath, wantMountPath: "/models"},
-		{name: "nested path", modelPath: "/data/weights/q4/model.gguf", wantMountPath: "/data/weights/q4"},
-		{name: "root-level file", modelPath: "/model.gguf", wantMountPath: "/"},
-		{name: "no model file", modelPath: "", wantNoMount: true},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			bc := testBuildContext(testModelDeployment())
-			bc.ModelPath = tc.modelPath
-
-			got, err := mustProfile(t).Build(bc)
-			if err != nil {
-				t.Fatalf("Build() returned error: %v", err)
-			}
-
-			if tc.wantNoMount {
-				if got.Container.VolumeMounts != nil {
-					t.Fatalf("volumeMounts = %#v, want nil", got.Container.VolumeMounts)
-				}
-				return
-			}
-
-			if len(got.Container.VolumeMounts) != 1 {
-				t.Fatalf("got %d volume mounts, want 1", len(got.Container.VolumeMounts))
-			}
-			m := got.Container.VolumeMounts[0]
-			if m.Name != ModelVolumeName {
-				t.Errorf("mount name = %q, want %q", m.Name, ModelVolumeName)
-			}
-			if m.MountPath != tc.wantMountPath {
-				t.Errorf("mountPath = %q, want %q", m.MountPath, tc.wantMountPath)
-			}
-			if !m.ReadOnly {
-				t.Error("model volume mount is not read-only")
-			}
-		})
 	}
 }
 
@@ -540,12 +488,10 @@ func TestLlamaCPPValidate(t *testing.T) {
 			},
 		},
 		{
-			name: "pvc rejected as unimplemented",
+			name: "pvc source accepted",
 			source: v1alpha1.ModelSourceSpec{
 				PersistentVolumeClaim: &v1alpha1.PVCModelSource{ClaimName: "weights", Path: "/w/model.gguf"},
 			},
-			wantErr:     true,
-			wantContain: []string{"persistentVolumeClaim", "not implemented"},
 		},
 		{
 			name:        "no source at all rejected",
@@ -683,8 +629,8 @@ func apiEqual(a, b any) bool {
 }
 
 // TestLlamaCPPBuildHuggingFaceSource covers the pull-style model source: the
-// engine downloads its own weights, so it needs the Hub flags, a writable
-// mount, and a cache directory that is NOT on the read-only root filesystem.
+// engine downloads its own weights, so it needs the Hub flags and must direct
+// downloads to the cache directory mounted by the controller.
 func TestLlamaCPPBuildHuggingFaceSource(t *testing.T) {
 	md := testModelDeployment()
 	md.Spec.Model.Source = v1alpha1.ModelSourceSpec{
@@ -710,17 +656,6 @@ func TestLlamaCPPBuildHuggingFaceSource(t *testing.T) {
 	// llama.cpp load a file that does not exist yet.
 	if strings.Contains(args, " -m ") {
 		t.Errorf("args %q pass -m for a source that has no local file", args)
-	}
-
-	mounts := got.Container.VolumeMounts
-	if len(mounts) != 1 {
-		t.Fatalf("got %d volume mounts, want 1", len(mounts))
-	}
-	if mounts[0].MountPath != testCacheDir {
-		t.Errorf("mount path = %q, want %q", mounts[0].MountPath, testCacheDir)
-	}
-	if mounts[0].ReadOnly {
-		t.Error("model volume is mounted read-only, so the download cannot be written")
 	}
 
 	if v := envValue(got.Container.Env, llamaCPPCacheEnvVar); v != testCacheDir+"/" {
