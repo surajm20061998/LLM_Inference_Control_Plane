@@ -47,6 +47,10 @@ type PrometheusProvider struct {
 
 	// Timeout bounds a single query.
 	Timeout time.Duration
+
+	// RedactResponseErrors keeps backend-controlled text out of status and logs
+	// for providers that use credentials or custom TLS settings.
+	RedactResponseErrors bool
 }
 
 var _ Provider = (*PrometheusProvider)(nil)
@@ -90,10 +94,11 @@ func (p *PrometheusProvider) Query(ctx context.Context, query string) (Sample, e
 			"set spec.rollout.canary.analysis.provider.address")
 	}
 
-	endpoint, err := url.Parse(strings.TrimRight(p.Address, "/") + "/api/v1/query")
+	endpoint, err := ParsePrometheusAddress(p.Address)
 	if err != nil {
-		return Sample{}, fmt.Errorf("parsing provider address %q: %w", p.Address, err)
+		return Sample{}, err
 	}
+	endpoint = endpoint.JoinPath("api", "v1", "query")
 
 	timeout := p.Timeout
 	if timeout <= 0 {
@@ -123,6 +128,9 @@ func (p *PrometheusProvider) Query(ctx context.Context, query string) (Sample, e
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if p.RedactResponseErrors {
+			return Sample{}, securedRequestError(err)
+		}
 		return Sample{}, fmt.Errorf("querying %s: %w", p.Address, err)
 	}
 	defer func() {
@@ -130,13 +138,23 @@ func (p *PrometheusProvider) Query(ctx context.Context, query string) (Sample, e
 		_ = resp.Body.Close()
 	}()
 
+	if p.RedactResponseErrors && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		return Sample{}, fmt.Errorf("metric provider returned HTTP %d", resp.StatusCode)
+	}
+
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
+		if p.RedactResponseErrors {
+			return Sample{}, errors.New("could not read the metric provider response")
+		}
 		return Sample{}, fmt.Errorf("reading response from %s: %w", p.Address, err)
 	}
 
 	var decoded promResponse
 	if jsonErr := json.Unmarshal(body, &decoded); jsonErr != nil {
+		if p.RedactResponseErrors {
+			return Sample{}, errors.New("metric provider did not return a valid Prometheus response")
+		}
 		// Include the status code: a 401 or a 503 from an ingress in front of
 		// Prometheus returns HTML, and "invalid character '<'" on its own has
 		// sent more than one person looking for a PromQL syntax error.
@@ -145,6 +163,9 @@ func (p *PrometheusProvider) Query(ctx context.Context, query string) (Sample, e
 	}
 
 	if decoded.Status != statusSuccess {
+		if p.RedactResponseErrors {
+			return Sample{}, errors.New("metric provider rejected the query")
+		}
 		msg := decoded.Error
 		if msg == "" {
 			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
@@ -152,7 +173,13 @@ func (p *PrometheusProvider) Query(ctx context.Context, query string) (Sample, e
 		return Sample{}, fmt.Errorf("query rejected by %s: %s (%s)", p.Address, msg, decoded.ErrorType)
 	}
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return Sample{}, fmt.Errorf("metric provider returned HTTP %d", resp.StatusCode)
+	}
 	if decoded.Data.ResultType != "vector" {
+		if p.RedactResponseErrors {
+			return Sample{}, errors.New("metric provider did not return an instant vector")
+		}
 		// A matrix or a scalar means the query is not the shape a gate needs.
 		// Coercing one would be guessing at the author's intent.
 		return Sample{}, fmt.Errorf("query returned a %q result; an instant vector is required",
@@ -175,9 +202,36 @@ func (p *PrometheusProvider) Query(ctx context.Context, query string) (Sample, e
 
 	value, err := scalarFrom(results[0].Value)
 	if err != nil {
+		if p.RedactResponseErrors {
+			return Sample{}, errors.New("metric provider returned a malformed sample")
+		}
 		return Sample{}, err
 	}
 	return Sample{Value: value, Count: 1}, nil
+}
+
+func securedRequestError(err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("metric provider request timed out")
+	case errors.Is(err, context.Canceled):
+		return errors.New("metric provider request was canceled")
+	default:
+		// TLS alerts and malformed HTTP responses can include remote text.
+		return errors.New("could not connect to the HTTPS metric provider; check reachability and TLS trust")
+	}
+}
+
+// ParsePrometheusAddress validates the base URL without including it in errors.
+func ParsePrometheusAddress(address string) (*url.URL, error) {
+	endpoint, err := url.Parse(address)
+	if err != nil || endpoint.Hostname() == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
+		return nil, errors.New("metric provider address must be an absolute HTTP or HTTPS URL")
+	}
+	if endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
+		return nil, errors.New("metric provider address must omit user info, query, and fragment")
+	}
+	return endpoint, nil
 }
 
 // scalarFrom extracts the sample value from Prometheus's [timestamp, "value"]

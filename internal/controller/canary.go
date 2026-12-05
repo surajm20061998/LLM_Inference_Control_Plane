@@ -503,13 +503,7 @@ func (r *ModelDeploymentReconciler) providerFor(md *inferencev1alpha1.ModelDeplo
 		return r.Provider
 	}
 	spec := &md.Spec.Rollout.Canary.Analysis
-	if spec.Provider.Address == "" {
-		return nil
-	}
-	return &analysis.PrometheusProvider{
-		Address: spec.Provider.Address,
-		Timeout: spec.ResolvedTimeout().Duration,
-	}
+	return r.prometheusProvider(md.Namespace, spec.Provider, spec.ResolvedTimeout().Duration)
 }
 
 // canaryPlan resolves the spec into the state machine's flat Plan.

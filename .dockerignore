@@ -33,3 +33,6 @@
 # Re-include embedded assets. See the note above: these are compile-time
 # dependencies of internal/observability, not optional extras.
 !internal/observability/dashboards/*.json
+
+# Entrypoint for the standalone Hub staging image.
+!hack/hub-stager/stage.py

@@ -17,8 +17,10 @@ limitations under the License.
 package controller
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -42,6 +44,7 @@ type modelDelivery struct {
 	// so a profile that downloads its own weights can populate it at startup.
 	modelPath      string
 	cacheDir       string
+	runtimeSubPath string
 	volume         *corev1ac.VolumeApplyConfiguration
 	initContainers []*corev1ac.ContainerApplyConfiguration
 }
@@ -63,6 +66,9 @@ func buildModelDelivery(src inferencev1alpha1.ModelSourceSpec) (modelDelivery, e
 			initContainers: []*corev1ac.ContainerApplyConfiguration{init},
 		}, nil
 	case src.HuggingFace != nil:
+		if src.HuggingFace.Cache != nil || src.HuggingFace.Revision != "" {
+			return buildPersistentHubDelivery(src.HuggingFace, volume)
+		}
 		// Preserve the native llama.cpp download and per-pod emptyDir cache.
 		return modelDelivery{
 			cacheDir: modelMountPath,
@@ -87,6 +93,76 @@ func buildModelDelivery(src inferencev1alpha1.ModelSourceSpec) (modelDelivery, e
 	default:
 		return modelDelivery{}, fmt.Errorf("no model source in .spec.model.source: set image, huggingFace or persistentVolumeClaim")
 	}
+}
+
+var (
+	pinnedHubRevision = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	hubRepoName       = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+	hubFileName       = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+)
+
+func validatePersistentHub(hf *inferencev1alpha1.HuggingFaceModelSource) error {
+	if hf == nil || (hf.Cache == nil && hf.Revision == "") {
+		return nil
+	}
+	if hf.Cache == nil || !pinnedHubRevision.MatchString(hf.Revision) {
+		return fmt.Errorf("persistent Hugging Face delivery requires a cache and a full lowercase Hub commit SHA")
+	}
+	if len(validation.IsDNS1123Subdomain(hf.Cache.PersistentVolumeClaim)) != 0 {
+		return fmt.Errorf("huggingFace.cache.persistentVolumeClaim must be a valid PVC name")
+	}
+	if strings.TrimSpace(hf.Cache.DownloaderImage) == "" || len(hf.Cache.DownloaderImage) > 512 {
+		return fmt.Errorf("huggingFace.cache.downloaderImage must specify the Hub stager image")
+	}
+	if !hubRepoName.MatchString(hf.Repo) || len(hf.Repo) > 194 {
+		return fmt.Errorf("huggingFace.repo must be a namespaced Hub repository")
+	}
+	if hf.File != "" && !validPersistentHubFile(hf.File) {
+		return fmt.Errorf("huggingFace.file for a persistent cache must be a clean relative path outside .cache")
+	}
+	return nil
+}
+
+func validPersistentHubFile(file string) bool {
+	return len(file) <= 512 && hubFileName.MatchString(file) &&
+		!path.IsAbs(file) && path.Clean(file) == file && file != "." && file != ".." &&
+		!strings.HasPrefix(file, "../") && file != ".cache" && !strings.HasPrefix(file, ".cache/")
+}
+
+func buildPersistentHubDelivery(hf *inferencev1alpha1.HuggingFaceModelSource,
+	volume *corev1ac.VolumeApplyConfiguration,
+) (modelDelivery, error) {
+	if err := validatePersistentHub(hf); err != nil {
+		return modelDelivery{}, err
+	}
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(hf.Repo+"\n"+hf.Revision+"\n"+hf.File)))
+	config := corev1ac.Container().
+		WithName(modelInitContainerName).
+		WithImage(hf.Cache.DownloaderImage).
+		WithImagePullPolicy(corev1.PullIfNotPresent).
+		WithArgs("--root", modelStagingPath, "--repo", hf.Repo, "--revision", hf.Revision, "--file="+hf.File).
+		WithTerminationMessagePolicy(corev1.TerminationMessageFallbackToLogsOnError).
+		WithVolumeMounts(corev1ac.VolumeMount().WithName(engine.ModelVolumeName).WithMountPath(modelStagingPath)).
+		WithSecurityContext(corev1ac.SecurityContext().
+			WithAllowPrivilegeEscalation(false).
+			WithReadOnlyRootFilesystem(true).
+			WithRunAsNonRoot(true).
+			WithCapabilities(corev1ac.Capabilities().WithDrop("ALL")))
+	if hf.TokenSecretRef != nil {
+		ref := corev1ac.SecretKeySelector().WithName(hf.TokenSecretRef.Name).WithKey(hf.TokenSecretRef.Key)
+		if hf.TokenSecretRef.Optional != nil {
+			ref.WithOptional(*hf.TokenSecretRef.Optional)
+		}
+		config.WithEnv(corev1ac.EnvVar().WithName("HF_TOKEN").
+			WithValueFrom(corev1ac.EnvVarSource().WithSecretKeyRef(ref)))
+	}
+	return modelDelivery{
+		modelPath:      path.Join(modelMountPath, hf.File),
+		runtimeSubPath: path.Join("artifacts", key, "model"),
+		volume: volume.WithPersistentVolumeClaim(corev1ac.PersistentVolumeClaimVolumeSource().
+			WithClaimName(hf.Cache.PersistentVolumeClaim)),
+		initContainers: []*corev1ac.ContainerApplyConfiguration{config},
+	}, nil
 }
 
 // Preserve the basename of the OCI artifact, including its file extension.

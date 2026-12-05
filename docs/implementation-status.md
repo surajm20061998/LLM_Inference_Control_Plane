@@ -12,14 +12,17 @@ The original audit baseline is `69c8e35`. Work resumed on 2026-09-06 after usage
 | PR-05 stream telemetry | Usage-aware tokens, chunk/inter-chunk telemetry and bounded SSE parsing implemented | Live dashboard capture |
 | PR-06 monitoring resync | Periodic discovery and owned-resource repair implemented; guarded suite 09 and its dedicated CI job are authored and linted | First live late-install/drift CI run |
 | PR-07 exposure and customer evidence | Display-only observed request share, a genuine local request capture, grounded README diagrams and Mermaid CI gate implemented | Prometheus dashboard captures and full live R1 Chainsaw evidence |
+| PR-08 Prometheus authentication and TLS | Implemented Secret-backed bearer and basic auth, custom CA trust, and mutual TLS for both query paths. Kind verified scoped Secret access, an HTTP 401 hold, and password and client certificate rotation without restarting the manager | — |
 | PR-09 request-level canary weighting | Gateway API v1 routing, fixed candidate capacity, acknowledged traffic shifts and persisted capacity handoffs. Live Kind passed the 25/50/75 ladder, streamed abort, scoped 5xx rollback, and promotion through a manager restart | Cross-namespace listener policy, quota exhaustion, and recovery from other handoff stages |
 | PR-10 PVC model delivery | Prepopulated read-only files and directories render through the shared delivery code. Real llama.cpp served from a filesystem PVC on single-node Kind | Multi-node shared-storage and rollout acceptance |
+| PR-11 persistent Hugging Face staging | Two Qwen pods shared a single pinned download in Kind. Both replacement pods served from the PVC with Hub egress blocked, and an uncached update rolled back to the existing artifact | Multi-node shared-filesystem acceptance |
 | PR-12 pod placement and runtime | Placement and scratch volumes are revisioned. Upgraded llama.cpp served on the selected node with scratch mounts in Kind. CI passed for `2833827` | Real NVIDIA scheduling and image runtime acceptance |
 | PR-13a per-revision engine rendering | Primary and candidate each resolve their own profile from saved workload data. Mixed-engine abort after reconciler restart passes envtest with a test profile | Actual vLLM and SGLang profiles and GPU acceptance |
 | PR-13b–c GPU engine candidates | Unregistered vLLM and SGLang adapters render the pinned images through the controller pod builder. Both have an executable runtime probe | Run the probe on trusted GPU hardware, then complete API registration and rollout acceptance |
 | PR-14a candidate quality gate and reports | Required external Prometheus evidence is scoped to the candidate revision, evaluation run, dataset, and evaluator. Live Kind verified the HTTP-200 quality rejection and stable recovery | — |
 | PR-14b controller-owned evaluator Jobs | Kind verified promotion after a passing Job and controller restart, rollback after a failed score, and isolation from shim counters. Runtime tests cover result validation, deadline handling, and supersession | Live evaluator storage fixture using a PVC |
-| Other PR-08–16 work | Planned | The later release gates in the plan still apply |
+| PR-15 sampled shadow evaluation | Planned | Gateway mirroring, bounded evaluator proxy, and live sampling evidence |
+| PR-16 scale-to-zero | Planned | Activation spike, bounded request handling, and lifecycle acceptance |
 
 Release evidence applies to the tested combinations. The deterministic fixture with
 a real Gateway verifies routing, streaming and controller behavior. Accelerator
@@ -66,6 +69,38 @@ Both Jobs completed with service-account token mounting disabled and received a
 one-hour TTL after their reports were durable.
 
 [Evaluator Job runbook](evaluation-jobs.md) · [Captured Kind reports](evaluation-jobs-evidence.json)
+
+## 2026-12-04 persistent model staging evidence
+
+On single-node Kind 1.35.8, two llama.cpp `server-b10731` pods used one
+ReadWriteOnce claim for Qwen3 at Hub commit
+`50968a4468ef4233ed78cd7c3de230dd1d61a56b`. One init container published the
+Q4_K_M artifact and the other reused it. A probe confirmed Hub egress was
+blocked before both pods were replaced. The replacement init containers
+reported PVC reuse, the Service returned the `qwen3` model, and a streaming
+chat response ended with `[DONE]`. An update to an uncached file exceeded the
+40-second progress deadline and reverted to revision `75887d7787` with both
+replicas ready. Local tests cover restart after interruption and concurrent
+publication.
+
+[Persistent Hub setup](hub-cache.md)
+
+## 2026-12-04 secured Prometheus evidence
+
+Kind ran Prometheus 3.10.0 with TLS and basic authentication. The autoscaler
+held two replicas before the named Secret permission was granted and again
+after Prometheus returned HTTP 401. The next valid Secret restored
+`AutoscalingActive` with the same manager Pod UID. The named Secret grant
+left the Prometheus server key inaccessible to the controller. The canary
+held at 50% while its authenticated query returned HTTP 401. After the Secret
+was corrected, the candidate shim query returned 1 and passed its threshold.
+Manual approval promoted revision `758d474bb7` to two ready replicas. With
+mutual TLS enabled, an untrusted replacement client certificate held autoscaling.
+A newly signed client certificate restored `AutoscalingActive` with the same
+manager Pod UID and zero restarts. Local HTTPS tests also verified bearer auth,
+hostname and CA verification, and rejection of redirects.
+
+[Secured Prometheus queries](prometheus-auth.md)
 
 ## 2026-12-03 multi-engine foundation
 

@@ -50,6 +50,9 @@ _Appears in:_
 | `type` _[AnalysisProviderType](#analysisprovidertype)_ | Type selects the backend implementation. | Prometheus | Enum: [Prometheus] <br />Optional: \{\} <br /> |
 | `address` _string_ | Address is the base URL of the metric backend, e.g.<br />http://prometheus-operated.monitoring.svc:9090<br />It has no default. A wrong-but-plausible default would make every canary<br />report Error for a reason nobody would think to check, and unlike most<br />misconfigurations this one is silent until a rollout is already in<br />flight. |  | Optional: \{\} <br /> |
 | `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | Timeout bounds a single query. | 10s | Optional: \{\} <br /> |
+| `authorization` _[PrometheusAuthorization](#prometheusauthorization)_ | Authorization sends a bearer token from a Secret in the ModelDeployment namespace. |  | Optional: \{\} <br /> |
+| `basicAuth` _[PrometheusBasicAuth](#prometheusbasicauth)_ | BasicAuth uses a username and password from Secrets in the ModelDeployment namespace. |  | Optional: \{\} <br /> |
+| `tlsConfig` _[PrometheusTLSConfig](#prometheustlsconfig)_ | TLSConfig configures HTTPS trust and optional client certificate authentication. |  | Optional: \{\} <br /> |
 
 
 #### AnalysisProviderType
@@ -525,6 +528,23 @@ _Appears in:_
 | `namespace` _string_ | Namespace is the Gateway namespace. It defaults to the ModelDeployment<br />namespace. Cross-namespace attachment requires the Gateway listener to<br />permit routes from the ModelDeployment namespace. |  | MaxLength: 63 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
 
 
+#### HuggingFaceCacheSpec
+
+
+
+HuggingFaceCacheSpec configures persistent Hugging Face artifact staging.
+
+
+
+_Appears in:_
+- [HuggingFaceModelSource](#huggingfacemodelsource)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `persistentVolumeClaim` _string_ | PersistentVolumeClaim names an existing writable PVC in the deployment namespace.<br />Use storage that supports POSIX locking, atomic rename and the model pods' access mode. |  | MaxLength: 253 <br />MinLength: 1 <br /> |
+| `downloaderImage` _string_ | DownloaderImage supplies the LLMCP Hub stager built from Dockerfile.hub-stager.<br />Use an immutable image digest for reproducible rollbacks. |  | MaxLength: 512 <br />MinLength: 1 <br /> |
+
+
 #### HuggingFaceModelSource
 
 
@@ -541,6 +561,8 @@ _Appears in:_
 | `repo` _string_ | Repo is the Hub repository, e.g. "unsloth/Qwen3-0.6B-GGUF". |  | Pattern: `^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$` <br />Required: \{\} <br /> |
 | `file` _string_ | File is the specific file to fetch, e.g. "Qwen3-0.6B-Q4_K_M.gguf".<br />Required for GGUF engines; omit for engines that consume a whole repo. |  | Optional: \{\} <br /> |
 | `tokenSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core)_ | TokenSecretRef references a Hugging Face token for gated repositories. |  | Optional: \{\} <br /> |
+| `revision` _string_ | Revision pins persistent delivery to a full lowercase Hub commit SHA. |  | Pattern: `^[0-9a-f]\{40\}$` <br />Optional: \{\} <br /> |
+| `cache` _[HuggingFaceCacheSpec](#huggingfacecachespec)_ | Cache stages immutable artifacts on an existing filesystem claim. |  | Optional: \{\} <br /> |
 
 
 #### ImageModelSource
@@ -662,7 +684,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `image` _[ImageModelSource](#imagemodelsource)_ | Image mounts model weights from an OCI image.<br />This is the recommended source: it is deterministic, layer-cached by the<br />container runtime, works fully offline, and decouples the model's version<br />from the engine's — which is what allows a model change and an engine<br />change to be rolled out independently. |  | Optional: \{\} <br /> |
-| `huggingFace` _[HuggingFaceModelSource](#huggingfacemodelsource)_ | HuggingFace downloads weights from the Hugging Face Hub at pod start.<br />Convenient, but startup is non-deterministic, every replica re-downloads<br />on every restart, and it is subject to upstream availability and rate<br />limits. |  | Optional: \{\} <br /> |
+| `huggingFace` _[HuggingFaceModelSource](#huggingfacemodelsource)_ | HuggingFace downloads weights from the Hugging Face Hub at pod start.<br />By default each pod downloads into an ephemeral volume. Pin a commit<br />and configure a cache to reuse a staged artifact across pod restarts. |  | Optional: \{\} <br /> |
 | `persistentVolumeClaim` _[PVCModelSource](#pvcmodelsource)_ | PersistentVolumeClaim mounts weights from an existing PVC.<br />It must be a filesystem claim in the same namespace as the ModelDeployment. |  | Optional: \{\} <br /> |
 
 
@@ -808,6 +830,39 @@ _Appears in:_
 | `scores` _[EvaluationScoreThreshold](#evaluationscorethreshold) array_ | Scores lists the named aggregate scores required for promotion. The<br />result must supply each listed score exactly once. |  | MaxItems: 8 <br />MinItems: 1 <br />Required: \{\} <br /> |
 
 
+#### PrometheusAuthorization
+
+
+
+PrometheusAuthorization configures bearer authentication.
+
+
+
+_Appears in:_
+- [AnalysisProviderSpec](#analysisproviderspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `credentialsSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core)_ | CredentialsSecretRef selects the bearer token. |  |  |
+
+
+#### PrometheusBasicAuth
+
+
+
+PrometheusBasicAuth configures HTTP basic authentication.
+
+
+
+_Appears in:_
+- [AnalysisProviderSpec](#analysisproviderspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `usernameSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core)_ | UsernameSecretRef selects the username. |  |  |
+| `passwordSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core)_ | PasswordSecretRef selects the password. |  |  |
+
+
 #### PrometheusRuleSpec
 
 
@@ -824,6 +879,25 @@ _Appears in:_
 | `enabled` _boolean_ | Enabled creates the PrometheusRule. Defaults to true. | true | Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to the PrometheusRule's metadata, for a Prometheus whose<br />ruleSelector is not empty. Same escape hatch, and same silent failure<br />mode, as ServiceMonitorSpec.Labels. |  | Optional: \{\} <br /> |
 | `longWindowAlerts` _boolean_ | LongWindowAlerts emits the slow-burn tier as well: 3x over 1d and 1x over<br />3d, the two rungs of the Google SRE ladder that catch a budget being<br />consumed steadily rather than suddenly.<br />Off by default, and the reason is honesty rather than laziness. A demo<br />cluster is minutes old, so a 3d window has no data and every panel and<br />alert built on it shows "No Data" — which looks worse than not having<br />them and trains a viewer to ignore the alert list. Being explicit that<br />the SLO window is compressed for the demo is more credible than shipping<br />rules that cannot evaluate.<br />Turn this on for a real deployment, where the windows mean what they say. | false | Optional: \{\} <br /> |
+
+
+#### PrometheusTLSConfig
+
+
+
+PrometheusTLSConfig configures verification and mutual TLS.
+
+
+
+_Appears in:_
+- [AnalysisProviderSpec](#analysisproviderspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `caSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core)_ | CASecretRef selects the PEM roots to use in place of system roots. |  | Optional: \{\} <br /> |
+| `certSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core)_ | CertSecretRef selects the PEM client certificate chain. |  | Optional: \{\} <br /> |
+| `keySecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core)_ | KeySecretRef selects the PEM private key for the client certificate. |  | Optional: \{\} <br /> |
+| `serverName` _string_ | ServerName overrides the DNS name used to verify the server certificate.<br />Defaults to the HTTPS endpoint hostname. |  | Optional: \{\} <br /> |
 
 
 #### QualityGateResult

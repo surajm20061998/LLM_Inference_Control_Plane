@@ -110,6 +110,8 @@ type ModelDeploymentReconciler struct {
 	// the second failure.
 	Provider analysis.Provider
 
+	prometheusClients prometheusClientCache
+
 	// revisions persists rollout history. Built lazily from Client so that a
 	// zero-value reconciler constructed in a test still works.
 	revisions *revision.Recorder
@@ -186,6 +188,9 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return r.failTerminally(ctx, &md, err)
 	}
 	if err := validatePodRuntime(&md.Spec); err != nil {
+		return r.failTerminally(ctx, &md, err)
+	}
+	if err := validatePersistentHub(md.Spec.Model.Source.HuggingFace); err != nil {
 		return r.failTerminally(ctx, &md, err)
 	}
 	prof, err := engine.Get(md.Spec.Engine.Type)

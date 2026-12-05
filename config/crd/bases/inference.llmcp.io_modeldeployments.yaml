@@ -148,10 +148,185 @@ spec:
                           misconfigurations this one is silent until a rollout is already in
                           flight.
                         type: string
+                      authorization:
+                        description: Authorization sends a bearer token from a Secret
+                          in the ModelDeployment namespace.
+                        properties:
+                          credentialsSecretRef:
+                            description: CredentialsSecretRef selects the bearer token.
+                            properties:
+                              key:
+                                description: The key of the secret to select from.  Must
+                                  be a valid secret key.
+                                type: string
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                              optional:
+                                description: Specify whether the Secret or its key
+                                  must be defined
+                                type: boolean
+                            required:
+                            - key
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        required:
+                        - credentialsSecretRef
+                        type: object
+                      basicAuth:
+                        description: BasicAuth uses a username and password from Secrets
+                          in the ModelDeployment namespace.
+                        properties:
+                          passwordSecretRef:
+                            description: PasswordSecretRef selects the password.
+                            properties:
+                              key:
+                                description: The key of the secret to select from.  Must
+                                  be a valid secret key.
+                                type: string
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                              optional:
+                                description: Specify whether the Secret or its key
+                                  must be defined
+                                type: boolean
+                            required:
+                            - key
+                            type: object
+                            x-kubernetes-map-type: atomic
+                          usernameSecretRef:
+                            description: UsernameSecretRef selects the username.
+                            properties:
+                              key:
+                                description: The key of the secret to select from.  Must
+                                  be a valid secret key.
+                                type: string
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                              optional:
+                                description: Specify whether the Secret or its key
+                                  must be defined
+                                type: boolean
+                            required:
+                            - key
+                            type: object
+                            x-kubernetes-map-type: atomic
+                        required:
+                        - passwordSecretRef
+                        - usernameSecretRef
+                        type: object
                       timeout:
                         default: 10s
                         description: Timeout bounds a single query.
                         type: string
+                      tlsConfig:
+                        description: TLSConfig configures HTTPS trust and optional
+                          client certificate authentication.
+                        properties:
+                          caSecretRef:
+                            description: CASecretRef selects the PEM roots to use
+                              in place of system roots.
+                            properties:
+                              key:
+                                description: The key of the secret to select from.  Must
+                                  be a valid secret key.
+                                type: string
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                              optional:
+                                description: Specify whether the Secret or its key
+                                  must be defined
+                                type: boolean
+                            required:
+                            - key
+                            type: object
+                            x-kubernetes-map-type: atomic
+                          certSecretRef:
+                            description: CertSecretRef selects the PEM client certificate
+                              chain.
+                            properties:
+                              key:
+                                description: The key of the secret to select from.  Must
+                                  be a valid secret key.
+                                type: string
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                              optional:
+                                description: Specify whether the Secret or its key
+                                  must be defined
+                                type: boolean
+                            required:
+                            - key
+                            type: object
+                            x-kubernetes-map-type: atomic
+                          keySecretRef:
+                            description: KeySecretRef selects the PEM private key
+                              for the client certificate.
+                            properties:
+                              key:
+                                description: The key of the secret to select from.  Must
+                                  be a valid secret key.
+                                type: string
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                              optional:
+                                description: Specify whether the Secret or its key
+                                  must be defined
+                                type: boolean
+                            required:
+                            - key
+                            type: object
+                            x-kubernetes-map-type: atomic
+                          serverName:
+                            description: |-
+                              ServerName overrides the DNS name used to verify the server certificate.
+                              Defaults to the HTTPS endpoint hostname.
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: certSecretRef and keySecretRef must be set together
+                          rule: has(self.certSecretRef) == has(self.keySecretRef)
                       type:
                         default: Prometheus
                         description: Type selects the backend implementation.
@@ -159,6 +334,13 @@ spec:
                         - Prometheus
                         type: string
                     type: object
+                    x-kubernetes-validations:
+                    - message: authorization and basicAuth are mutually exclusive
+                      rule: '!(has(self.authorization) && has(self.basicAuth))'
+                    - message: authentication and TLS configuration require an https
+                        address
+                      rule: '!(has(self.authorization) || has(self.basicAuth) || has(self.tlsConfig))
+                        || (has(self.address) && self.address.startsWith(''https://''))'
                   scaleDownStabilization:
                     default: 300s
                     description: |-
@@ -555,10 +737,31 @@ spec:
                         description: |-
                           HuggingFace downloads weights from the Hugging Face Hub at pod start.
 
-                          Convenient, but startup is non-deterministic, every replica re-downloads
-                          on every restart, and it is subject to upstream availability and rate
-                          limits.
+                          By default each pod downloads into an ephemeral volume. Pin a commit
+                          and configure a cache to reuse a staged artifact across pod restarts.
                         properties:
+                          cache:
+                            description: Cache stages immutable artifacts on an existing
+                              filesystem claim.
+                            properties:
+                              downloaderImage:
+                                description: |-
+                                  DownloaderImage supplies the LLMCP Hub stager built from Dockerfile.hub-stager.
+                                  Use an immutable image digest for reproducible rollbacks.
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                              persistentVolumeClaim:
+                                description: |-
+                                  PersistentVolumeClaim names an existing writable PVC in the deployment namespace.
+                                  Use storage that supports POSIX locking, atomic rename and the model pods' access mode.
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                            required:
+                            - downloaderImage
+                            - persistentVolumeClaim
+                            type: object
                           file:
                             description: |-
                               File is the specific file to fetch, e.g. "Qwen3-0.6B-Q4_K_M.gguf".
@@ -567,6 +770,11 @@ spec:
                           repo:
                             description: Repo is the Hub repository, e.g. "unsloth/Qwen3-0.6B-GGUF".
                             pattern: ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$
+                            type: string
+                          revision:
+                            description: Revision pins persistent delivery to a full
+                              lowercase Hub commit SHA.
+                            pattern: ^[0-9a-f]{40}$
                             type: string
                           tokenSecretRef:
                             description: TokenSecretRef references a Hugging Face
@@ -596,6 +804,9 @@ spec:
                         required:
                         - repo
                         type: object
+                        x-kubernetes-validations:
+                        - message: revision and cache must be configured together
+                          rule: has(self.revision) == has(self.cache)
                       image:
                         description: |-
                           Image mounts model weights from an OCI image.
@@ -2072,10 +2283,187 @@ spec:
                                   misconfigurations this one is silent until a rollout is already in
                                   flight.
                                 type: string
+                              authorization:
+                                description: Authorization sends a bearer token from
+                                  a Secret in the ModelDeployment namespace.
+                                properties:
+                                  credentialsSecretRef:
+                                    description: CredentialsSecretRef selects the
+                                      bearer token.
+                                    properties:
+                                      key:
+                                        description: The key of the secret to select
+                                          from.  Must be a valid secret key.
+                                        type: string
+                                      name:
+                                        default: ""
+                                        description: |-
+                                          Name of the referent.
+                                          This field is effectively required, but due to backwards compatibility is
+                                          allowed to be empty. Instances of this type with an empty value here are
+                                          almost certainly wrong.
+                                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                        type: string
+                                      optional:
+                                        description: Specify whether the Secret or
+                                          its key must be defined
+                                        type: boolean
+                                    required:
+                                    - key
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                required:
+                                - credentialsSecretRef
+                                type: object
+                              basicAuth:
+                                description: BasicAuth uses a username and password
+                                  from Secrets in the ModelDeployment namespace.
+                                properties:
+                                  passwordSecretRef:
+                                    description: PasswordSecretRef selects the password.
+                                    properties:
+                                      key:
+                                        description: The key of the secret to select
+                                          from.  Must be a valid secret key.
+                                        type: string
+                                      name:
+                                        default: ""
+                                        description: |-
+                                          Name of the referent.
+                                          This field is effectively required, but due to backwards compatibility is
+                                          allowed to be empty. Instances of this type with an empty value here are
+                                          almost certainly wrong.
+                                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                        type: string
+                                      optional:
+                                        description: Specify whether the Secret or
+                                          its key must be defined
+                                        type: boolean
+                                    required:
+                                    - key
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                  usernameSecretRef:
+                                    description: UsernameSecretRef selects the username.
+                                    properties:
+                                      key:
+                                        description: The key of the secret to select
+                                          from.  Must be a valid secret key.
+                                        type: string
+                                      name:
+                                        default: ""
+                                        description: |-
+                                          Name of the referent.
+                                          This field is effectively required, but due to backwards compatibility is
+                                          allowed to be empty. Instances of this type with an empty value here are
+                                          almost certainly wrong.
+                                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                        type: string
+                                      optional:
+                                        description: Specify whether the Secret or
+                                          its key must be defined
+                                        type: boolean
+                                    required:
+                                    - key
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                required:
+                                - passwordSecretRef
+                                - usernameSecretRef
+                                type: object
                               timeout:
                                 default: 10s
                                 description: Timeout bounds a single query.
                                 type: string
+                              tlsConfig:
+                                description: TLSConfig configures HTTPS trust and
+                                  optional client certificate authentication.
+                                properties:
+                                  caSecretRef:
+                                    description: CASecretRef selects the PEM roots
+                                      to use in place of system roots.
+                                    properties:
+                                      key:
+                                        description: The key of the secret to select
+                                          from.  Must be a valid secret key.
+                                        type: string
+                                      name:
+                                        default: ""
+                                        description: |-
+                                          Name of the referent.
+                                          This field is effectively required, but due to backwards compatibility is
+                                          allowed to be empty. Instances of this type with an empty value here are
+                                          almost certainly wrong.
+                                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                        type: string
+                                      optional:
+                                        description: Specify whether the Secret or
+                                          its key must be defined
+                                        type: boolean
+                                    required:
+                                    - key
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                  certSecretRef:
+                                    description: CertSecretRef selects the PEM client
+                                      certificate chain.
+                                    properties:
+                                      key:
+                                        description: The key of the secret to select
+                                          from.  Must be a valid secret key.
+                                        type: string
+                                      name:
+                                        default: ""
+                                        description: |-
+                                          Name of the referent.
+                                          This field is effectively required, but due to backwards compatibility is
+                                          allowed to be empty. Instances of this type with an empty value here are
+                                          almost certainly wrong.
+                                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                        type: string
+                                      optional:
+                                        description: Specify whether the Secret or
+                                          its key must be defined
+                                        type: boolean
+                                    required:
+                                    - key
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                  keySecretRef:
+                                    description: KeySecretRef selects the PEM private
+                                      key for the client certificate.
+                                    properties:
+                                      key:
+                                        description: The key of the secret to select
+                                          from.  Must be a valid secret key.
+                                        type: string
+                                      name:
+                                        default: ""
+                                        description: |-
+                                          Name of the referent.
+                                          This field is effectively required, but due to backwards compatibility is
+                                          allowed to be empty. Instances of this type with an empty value here are
+                                          almost certainly wrong.
+                                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                        type: string
+                                      optional:
+                                        description: Specify whether the Secret or
+                                          its key must be defined
+                                        type: boolean
+                                    required:
+                                    - key
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                  serverName:
+                                    description: |-
+                                      ServerName overrides the DNS name used to verify the server certificate.
+                                      Defaults to the HTTPS endpoint hostname.
+                                    type: string
+                                type: object
+                                x-kubernetes-validations:
+                                - message: certSecretRef and keySecretRef must be
+                                    set together
+                                  rule: has(self.certSecretRef) == has(self.keySecretRef)
                               type:
                                 default: Prometheus
                                 description: Type selects the backend implementation.
@@ -2083,6 +2471,13 @@ spec:
                                 - Prometheus
                                 type: string
                             type: object
+                            x-kubernetes-validations:
+                            - message: authorization and basicAuth are mutually exclusive
+                              rule: '!(has(self.authorization) && has(self.basicAuth))'
+                            - message: authentication and TLS configuration require
+                                an https address
+                              rule: '!(has(self.authorization) || has(self.basicAuth)
+                                || has(self.tlsConfig)) || (has(self.address) && self.address.startsWith(''https://''))'
                           qualityGate:
                             description: |-
                               QualityGate requires a fresh external evaluation before promotion or

@@ -283,13 +283,10 @@ func (r *ModelDeploymentReconciler) autoscalingProviderFor(
 		return r.Provider
 	}
 	spec := md.Spec.Autoscaling
-	if spec == nil || spec.Provider.Address == "" {
+	if spec == nil {
 		return nil
 	}
-	return &analysis.PrometheusProvider{
-		Address: spec.Provider.Address,
-		Timeout: spec.ResolvedProviderTimeout(),
-	}
+	return r.prometheusProvider(md.Namespace, spec.Provider, spec.ResolvedProviderTimeout())
 }
 
 // applyReplicas writes the autoscaler's decision to .spec.replicas.

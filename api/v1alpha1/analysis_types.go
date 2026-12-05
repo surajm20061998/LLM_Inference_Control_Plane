@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -216,6 +217,8 @@ type AnalysisProviderType string
 const AnalysisProviderPrometheus AnalysisProviderType = "Prometheus"
 
 // AnalysisProviderSpec points at the metric backend.
+// +kubebuilder:validation:XValidation:rule="!(has(self.authorization) && has(self.basicAuth))",message="authorization and basicAuth are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="!(has(self.authorization) || has(self.basicAuth) || has(self.tlsConfig)) || (has(self.address) && self.address.startsWith('https://'))",message="authentication and TLS configuration require an https address"
 type AnalysisProviderSpec struct {
 	// Type selects the backend implementation.
 	// +optional
@@ -237,6 +240,50 @@ type AnalysisProviderSpec struct {
 	// +optional
 	// +kubebuilder:default="10s"
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
+
+	// Authorization sends a bearer token from a Secret in the ModelDeployment namespace.
+	// +optional
+	Authorization *PrometheusAuthorization `json:"authorization,omitempty"`
+
+	// BasicAuth uses a username and password from Secrets in the ModelDeployment namespace.
+	// +optional
+	BasicAuth *PrometheusBasicAuth `json:"basicAuth,omitempty"`
+
+	// TLSConfig configures HTTPS trust and optional client certificate authentication.
+	// +optional
+	TLSConfig *PrometheusTLSConfig `json:"tlsConfig,omitempty"`
+}
+
+// PrometheusAuthorization configures bearer authentication.
+type PrometheusAuthorization struct {
+	// CredentialsSecretRef selects the bearer token.
+	CredentialsSecretRef corev1.SecretKeySelector `json:"credentialsSecretRef"`
+}
+
+// PrometheusBasicAuth configures HTTP basic authentication.
+type PrometheusBasicAuth struct {
+	// UsernameSecretRef selects the username.
+	UsernameSecretRef corev1.SecretKeySelector `json:"usernameSecretRef"`
+	// PasswordSecretRef selects the password.
+	PasswordSecretRef corev1.SecretKeySelector `json:"passwordSecretRef"`
+}
+
+// PrometheusTLSConfig configures verification and mutual TLS.
+// +kubebuilder:validation:XValidation:rule="has(self.certSecretRef) == has(self.keySecretRef)",message="certSecretRef and keySecretRef must be set together"
+type PrometheusTLSConfig struct {
+	// CASecretRef selects the PEM roots to use in place of system roots.
+	// +optional
+	CASecretRef *corev1.SecretKeySelector `json:"caSecretRef,omitempty"`
+	// CertSecretRef selects the PEM client certificate chain.
+	// +optional
+	CertSecretRef *corev1.SecretKeySelector `json:"certSecretRef,omitempty"`
+	// KeySecretRef selects the PEM private key for the client certificate.
+	// +optional
+	KeySecretRef *corev1.SecretKeySelector `json:"keySecretRef,omitempty"`
+	// ServerName overrides the DNS name used to verify the server certificate.
+	// Defaults to the HTTPS endpoint hostname.
+	// +optional
+	ServerName string `json:"serverName,omitempty"`
 }
 
 // BuiltinMetric names a query this operator writes, correctly, once.

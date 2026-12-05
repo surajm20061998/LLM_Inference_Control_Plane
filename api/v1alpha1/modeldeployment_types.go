@@ -126,9 +126,8 @@ type ModelSourceSpec struct {
 
 	// HuggingFace downloads weights from the Hugging Face Hub at pod start.
 	//
-	// Convenient, but startup is non-deterministic, every replica re-downloads
-	// on every restart, and it is subject to upstream availability and rate
-	// limits.
+	// By default each pod downloads into an ephemeral volume. Pin a commit
+	// and configure a cache to reuse a staged artifact across pod restarts.
 	//
 	// +optional
 	HuggingFace *HuggingFaceModelSource `json:"huggingFace,omitempty"`
@@ -166,6 +165,7 @@ type ImageModelSource struct {
 }
 
 // HuggingFaceModelSource downloads weights from the Hugging Face Hub.
+// +kubebuilder:validation:XValidation:rule="has(self.revision) == has(self.cache)",message="revision and cache must be configured together"
 type HuggingFaceModelSource struct {
 	// Repo is the Hub repository, e.g. "unsloth/Qwen3-0.6B-GGUF".
 	// +required
@@ -180,6 +180,30 @@ type HuggingFaceModelSource struct {
 	// TokenSecretRef references a Hugging Face token for gated repositories.
 	// +optional
 	TokenSecretRef *corev1.SecretKeySelector `json:"tokenSecretRef,omitempty"`
+
+	// Revision pins persistent delivery to a full lowercase Hub commit SHA.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{40}$`
+	Revision string `json:"revision,omitempty"`
+
+	// Cache stages immutable artifacts on an existing filesystem claim.
+	// +optional
+	Cache *HuggingFaceCacheSpec `json:"cache,omitempty"`
+}
+
+// HuggingFaceCacheSpec configures persistent Hugging Face artifact staging.
+type HuggingFaceCacheSpec struct {
+	// PersistentVolumeClaim names an existing writable PVC in the deployment namespace.
+	// Use storage that supports POSIX locking, atomic rename and the model pods' access mode.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	PersistentVolumeClaim string `json:"persistentVolumeClaim"`
+
+	// DownloaderImage supplies the LLMCP Hub stager built from Dockerfile.hub-stager.
+	// Use an immutable image digest for reproducible rollbacks.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	DownloaderImage string `json:"downloaderImage"`
 }
 
 // PVCModelSource mounts weights from a PersistentVolumeClaim.

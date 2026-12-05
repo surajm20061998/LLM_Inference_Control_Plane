@@ -18,6 +18,7 @@ package controller
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ import (
 	v1alpha1 "github.com/surajm20061998/LLM_Inference_Control_Plane/api/v1alpha1"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/engine"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/naming"
+	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/revision"
 )
 
 // cuRevision is the revision hash used throughout these tests. It is a fixed
@@ -456,6 +458,70 @@ func TestPVCModelDeliveryPaths(t *testing.T) {
 				t.Fatalf("expected local model path %q with no download or staging, got %#v, %v", tc.wantPath, delivery, err)
 			}
 		})
+	}
+}
+
+func TestPersistentHubRevisionRestoresReadOnlyArtifact(t *testing.T) {
+	t.Parallel()
+	md := cuNewMD()
+	hf := &v1alpha1.HuggingFaceModelSource{
+		Repo: "example/model", File: "weights/model.gguf", Revision: strings.Repeat("a", 40),
+		TokenSecretRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "hub"}, Key: "hub-access-token"},
+		Cache: &v1alpha1.HuggingFaceCacheSpec{
+			PersistentVolumeClaim: "hub-cache", DownloaderImage: "example/hub-stager:v1",
+		},
+	}
+	md.Spec.Model.Source = v1alpha1.ModelSourceSpec{HuggingFace: hf}
+	profile, err := engine.Get(md.Spec.Engine.Type)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primarySpec := resolvedRevisionSpec(md, profile, renderOptions{})
+	primary, err := revision.NewSnapshot(&primarySpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hf.Revision = strings.Repeat("b", 40)
+	candidateSpec := resolvedRevisionSpec(md, profile, renderOptions{})
+	candidate, err := revision.NewSnapshot(&candidateSpec)
+	if err != nil || primary.Revision == candidate.Revision {
+		t.Fatalf("Hub commit change must create a new workload revision: %v", err)
+	}
+	rolledBackSpec, err := revision.Decode(primary.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rolledBack := md.DeepCopy()
+	rolledBack.Spec = rolledBackSpec.Spec
+	children, err := buildChildren(rolledBack, singleVariant(rolledBack, primary.Revision), nil, renderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := children.Deployment.Spec.Template.Spec
+	init := pod.InitContainers[0]
+	if init.Image == nil || *init.Image != hf.Cache.DownloaderImage ||
+		!slices.Contains(init.Args, strings.Repeat("a", 40)) || len(init.Env) != 1 ||
+		init.Env[0].ValueFrom.SecretKeyRef == nil {
+		t.Fatalf("expected the stored commit, stager image and token reference in the init container: %+v", init)
+	}
+	engineContainer := pod.Containers[0]
+	if !slices.Contains(engineContainer.Args, "/models/weights/model.gguf") ||
+		slices.Contains(engineContainer.Args, "--hf-repo") {
+		t.Fatalf("expected llama.cpp to serve the staged file: %v", engineContainer.Args)
+	}
+	for _, env := range engineContainer.Env {
+		if env.Name != nil && (*env.Name == "HF_TOKEN" || *env.Name == "LLAMA_CACHE") {
+			t.Fatalf("download configuration leaked into the engine: %+v", env)
+		}
+	}
+	mount := engineContainer.VolumeMounts[0]
+	const expectedSnapshotPath = "artifacts/fa99eec38d546e5e002cdd1a63a4bbad51429fd53e505c0e43cfb0f768b79dca/model"
+	if mount.ReadOnly == nil || !*mount.ReadOnly || mount.SubPath == nil || *mount.SubPath != expectedSnapshotPath {
+		t.Fatalf("expected a read-only mount of the rolled-back snapshot: %+v", mount)
+	}
+	if len(pod.Volumes) != 1 || pod.Volumes[0].PersistentVolumeClaim == nil ||
+		*pod.Volumes[0].PersistentVolumeClaim.ClaimName != hf.Cache.PersistentVolumeClaim {
+		t.Fatalf("expected a mounted user-managed cache claim: %v", pod.Volumes)
 	}
 }
 

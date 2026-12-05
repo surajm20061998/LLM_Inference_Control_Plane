@@ -290,6 +290,11 @@ flowchart LR
         hub[Hub repository + file] -->|llama.cpp download| cache[Pod-local emptyDir cache]
     end
 
+    subgraph HFP[Persistent Hugging Face staging]
+        pinned[Hub commit + file] --> stager[Hub stager init container]
+        stager -->|publish once| snapshot[Snapshot on user PVC]
+    end
+
     subgraph PVC[Existing persistent volume claim]
         claim[Prepopulated GGUF file] -->|read-only mount| local[Model path under /models]
     end
@@ -297,9 +302,10 @@ flowchart LR
     volume --> engine1[llama.cpp]
     cache --> engine2[llama.cpp]
     local --> engine3[llama.cpp]
+    snapshot -->|read-only mount| engine4[llama.cpp]
 ```
 
-OCI delivery copies the file from a versioned image. Hugging Face delivery downloads a specific file into ephemeral storage for each pod. For a prepopulated filesystem PVC in the same namespace, set `spec.model.source.persistentVolumeClaim.claimName` and `path`. For example, `/snapshots/v1/model.gguf` on the claim appears at `/models/snapshots/v1/model.gguf` in the engine container. [Model delivery renderer](internal/controller/modeldelivery.go)
+OCI delivery copies the file from a versioned image. Hugging Face delivery defaults to a per-pod download. A pinned Hub commit and a cache PVC let replacement pods reuse the completed artifact, including during rollback. For a prepopulated filesystem PVC, set `spec.model.source.persistentVolumeClaim.claimName` and `path`. For example, `/snapshots/v1/model.gguf` on the claim appears at `/models/snapshots/v1/model.gguf` in the engine container. [Persistent Hub setup](docs/hub-cache.md) · [Model delivery renderer](internal/controller/modeldelivery.go)
 
 Use a new path for new weights and retain old paths for rollback. The operator mounts the claim read-only and leaves its lifecycle to you. Make sure the serving user can read the file and that the storage driver's access mode allows stable and canary pods to mount it wherever they are scheduled.
 
@@ -411,7 +417,7 @@ LLMCP is an early `v1alpha1` project. Its current boundary is explicit:
 | Capability | Current state |
 |---|---|
 | Inference engine | **Implemented:** llama.cpp. The deterministic fake engine is test infrastructure, not a public engine type. |
-| Model sources | OCI image, per-pod Hugging Face download, and read-only mounts from prepopulated filesystem PVCs. Persistent Hub caching is planned. |
+| Model sources | OCI image, per-pod Hugging Face download, pinned Hub artifacts staged on a PVC, and read-only mounts from prepopulated filesystem PVCs. |
 | Service exposure | In-cluster `ClusterIP` or HTTP/HTTPS through an existing Gateway. The platform team manages listeners, certificates, and external access. |
 | Canary routing | Default replica-based distribution or independent request weights through Gateway API v1. The Gateway path has live Kind evidence with Envoy Gateway 1.10.0. |
 | Safety signals | Operational Prometheus checks, custom PromQL, and optional required quality scores from a controller-owned Job or an external evaluator. |
@@ -420,7 +426,7 @@ LLMCP is an early `v1alpha1` project. Its current boundary is explicit:
 | Rollback history | Versioned workload snapshots preserve effective engine/shim images, startup timeout and derived runtime defaults. The v3 format records placement and scratch-volume settings. Active legacy telemetry migration requires an explicit abort. |
 | Autoscaling | Minimum one replica. Scale-to-zero needs an always-available activation/request layer and is not implemented. |
 | Workload placement | Per-revision node selectors, affinity, tolerations, topology spread, PriorityClass and RuntimeClass. NVIDIA GPU quantities are validated and passed to Kubernetes. |
-| Prometheus access | Address and timeout are supported; authenticated and custom-TLS providers are not. |
+| Prometheus access | Canary analysis and built-in autoscaling can query HTTPS endpoints with Secret-backed bearer or basic auth, custom CA trust, and mutual TLS. |
 
 The researched implementation sequence is maintained in [`improvement_plan.md`](improvement_plan.md). Planned features are intentionally not presented as current product behavior.
 
@@ -432,6 +438,8 @@ The researched implementation sequence is maintained in [`improvement_plan.md`](
 | [API reference](docs/api.md) | What does every CRD field mean? |
 | [SLO runbook](docs/slo.md) | How are the generated alerts calculated and handled? |
 | [Metrics contract](docs/metrics.md) | What does each shim metric measure, and how are decisions isolated? |
+| [Secured Prometheus queries](docs/prometheus-auth.md) | How do I configure TLS, grant scoped Secret access, and rotate credentials? |
+| [Persistent Hub staging](docs/hub-cache.md) | How do I pin and reuse model weights across restarts and rollback? |
 | [Weighted rollout runbook](docs/gateway-routing.md) | How do I run the fixed-capacity Gateway canary and verify rollback? |
 | [Candidate quality gates](docs/quality-gates.md) | How do I require a dataset-specific score and audit the decision? |
 | [Evaluator Jobs](docs/evaluation-jobs.md) | How do I run a pinned evaluator against a candidate before promotion? |

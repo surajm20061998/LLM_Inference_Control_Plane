@@ -311,6 +311,7 @@ func buildPodSpec(
 		Name:      engine.ModelVolumeName,
 		MountPath: modelMountPath,
 		ReadOnly:  delivery.cacheDir == "",
+		SubPath:   delivery.runtimeSubPath,
 	})
 	pod := corev1ac.PodSpec().WithVolumes(delivery.volume)
 	if err := applyPlacement(pod, md); err != nil {

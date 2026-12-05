@@ -1,0 +1,11 @@
+FROM python:3.12-slim-bookworm
+
+RUN pip install --no-cache-dir 'huggingface_hub==0.36.0'
+COPY hack/hub-stager/stage.py /usr/local/lib/llmcp/hub-stage.py
+
+ENV HF_HUB_DISABLE_TELEMETRY=1 \
+    HF_HUB_DISABLE_PROGRESS_BARS=1 \
+    HF_HUB_DISABLE_XET=1
+
+USER 65532:65532
+ENTRYPOINT ["python", "-B", "/usr/local/lib/llmcp/hub-stage.py"]

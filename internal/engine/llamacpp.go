@@ -250,7 +250,7 @@ func llamaCPPArgs(spec *v1alpha1.ModelDeploymentSpec, bc BuildContext, port int3
 // would reach back into the ModelDeployment in the informer cache.
 func llamaCPPEnv(spec *v1alpha1.ModelDeploymentSpec, cacheDir string) []corev1.EnvVar {
 	hf := spec.Model.Source.HuggingFace
-	hfToken := hf != nil && hf.TokenSecretRef != nil
+	hfToken := hf != nil && hf.TokenSecretRef != nil && cacheDir != ""
 
 	if len(spec.Engine.Env) == 0 && spec.Engine.APIKeySecretRef == nil && cacheDir == "" && !hfToken {
 		// nil rather than an empty slice: an empty slice and a nil slice

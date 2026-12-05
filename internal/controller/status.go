@@ -606,6 +606,9 @@ func setModelReady(
 // a one-line answer.
 func modelLoadingMessage(md *inferencev1alpha1.ModelDeployment) string {
 	switch src := md.Spec.Model.Source; {
+	case src.HuggingFace != nil && src.HuggingFace.Cache != nil:
+		return "Staging Hugging Face commit " + src.HuggingFace.Revision +
+			" on PVC " + src.HuggingFace.Cache.PersistentVolumeClaim + " and loading it"
 	case src.HuggingFace != nil:
 		return "Downloading " + src.HuggingFace.File +
 			" from Hugging Face repository " + src.HuggingFace.Repo + " and loading it"

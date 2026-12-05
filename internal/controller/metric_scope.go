@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -39,6 +40,9 @@ func (r *ModelDeploymentReconciler) metricsScopeReady(ctx context.Context, provi
 			sel, at, sel, at, lookback, sel, at, strconv.FormatFloat(float64(now.Add(-window).UnixMilli())/1000, 'f', 3, 64))
 		sample, err := provider.Query(ctx, query)
 		if err != nil {
+			if _, ok := errors.AsType[securedPrometheusError](err); ok {
+				return false, "Could not verify resource-scoped shim metrics: " + err.Error()
+			}
 			return false, "Could not verify resource-scoped shim metrics; check provider availability and upgrade pinned old shim images to a controller-compatible version"
 		}
 		if sample.Count != 1 || math.IsNaN(sample.Value) || math.IsInf(sample.Value, 0) || sample.Value < float64(variant.replicas) {
