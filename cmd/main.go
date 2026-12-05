@@ -212,11 +212,12 @@ func main() {
 	}
 
 	if err := (&controller.ModelDeploymentReconciler{
-		Client:    mgr.GetClient(),
-		APIReader: mgr.GetAPIReader(),
-		Scheme:    mgr.GetScheme(),
-		Discovery: prober,
-		ShimImage: shimImage,
+		Client:           mgr.GetClient(),
+		APIReader:        mgr.GetAPIReader(),
+		Scheme:           mgr.GetScheme(),
+		Discovery:        prober,
+		ShimImage:        shimImage,
+		ManagerNamespace: resolveDashboardNamespace(""),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "modeldeployment")
 		os.Exit(1)

@@ -1,0 +1,15 @@
+FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /workspace
+COPY go.mod go.sum ./
+COPY cmd/activator ./cmd/activator
+COPY internal/activation ./internal/activation
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -o /out/activator ./cmd/activator
+
+FROM gcr.io/distroless/static:nonroot
+COPY --from=builder /out/activator /activator
+USER 65532:65532
+ENTRYPOINT ["/activator"]

@@ -196,6 +196,10 @@ func singleVariant(md *inferencev1alpha1.ModelDeployment, revision string) varia
 // variant, so it maps straight through; once canaries exist this total is split
 // between them rather than added to.
 func replicasFor(md *inferencev1alpha1.ModelDeployment) int32 {
+	if md.Spec.Serving.Activation != nil && md.Status.Activation != nil &&
+		md.Status.Activation.Phase == inferencev1alpha1.ActivationDormant {
+		return 0
+	}
 	if md.Spec.Replicas == nil {
 		return 1
 	}
@@ -427,6 +431,14 @@ func startupFailureThreshold(md *inferencev1alpha1.ModelDeployment) int32 {
 // buildService renders the direct serving Service. Gateway clients enter
 // through the route, so direct access only selects the primary variant.
 func buildService(md *inferencev1alpha1.ModelDeployment) *corev1ac.ServiceApplyConfiguration {
+	service := buildDirectService(md)
+	if useActivator(md) {
+		return activationPublicService(md, service, inferencev1alpha1.VariantPrimary)
+	}
+	return service
+}
+
+func buildDirectService(md *inferencev1alpha1.ModelDeployment) *corev1ac.ServiceApplyConfiguration {
 	port := md.Spec.Serving.Port
 	if port == 0 {
 		port = naming.ServicePort

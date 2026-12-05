@@ -2064,6 +2064,9 @@ spec:
                   rather than adding to it — an autoscaler decides how much capacity
                   exists, the rollout decides how it is split.
 
+                  With serving.activation enabled, this is the awake replica budget.
+                  The controller may run zero serving pods while the activator is idle.
+
                   It is a pointer so that "unset" is distinguishable from zero, which
                   matters when an external autoscaler owns the field.
                 format: int32
@@ -3007,6 +3010,79 @@ spec:
                 description: Serving configures the network surface in front of the
                   engine.
                 properties:
+                  activation:
+                    description: Activation optionally keeps a request listener available
+                      while the model scales to zero.
+                    properties:
+                      idleTimeout:
+                        default: 5m
+                        description: IdleTimeout is how long fresh demand must remain
+                          empty before draining.
+                        type: string
+                      image:
+                        description: Image supplies Dockerfile.activator. Pin an image
+                          digest in production.
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      maxBufferedBytes:
+                        default: 4194304
+                        description: MaxBufferedBytes bounds all reserved request
+                          bodies combined.
+                        format: int32
+                        maximum: 16777216
+                        minimum: 256
+                        type: integer
+                      maxPending:
+                        default: 32
+                        description: MaxPending bounds the number of requests held
+                          while the gate is closed.
+                        format: int32
+                        maximum: 256
+                        minimum: 1
+                        type: integer
+                      maxRequestBytes:
+                        default: 262144
+                        description: MaxRequestBytes bounds an individual request
+                          body.
+                        format: int32
+                        maximum: 4194304
+                        minimum: 256
+                        type: integer
+                      tokenSecretRef:
+                        description: TokenSecretRef selects a same-namespace shared
+                          control credential.
+                        properties:
+                          key:
+                            description: The key of the secret to select from.  Must
+                              be a valid secret key.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the Secret or its key must
+                              be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      waitTimeout:
+                        default: 90s
+                        description: WaitTimeout bounds an individual cold request
+                          and the startup deadline.
+                        type: string
+                    required:
+                    - image
+                    - tokenSecretRef
+                    type: object
                   port:
                     default: 8080
                     description: Port is the port the ModelDeployment's Service listens
@@ -3162,9 +3238,50 @@ spec:
             - engine
             - model
             type: object
+            x-kubernetes-validations:
+            - message: serving.activation requires an awake replica budget of at least
+                one
+              rule: '!has(self.serving) || !has(self.serving.activation) || self.replicas
+                >= 1'
           status:
             description: status is the observed state.
             properties:
+              activation:
+                description: Activation is the durable scale-to-zero lifecycle.
+                properties:
+                  epoch:
+                    description: Epoch binds the idle window to one activator process.
+                    type: string
+                  idleSince:
+                    description: IdleSince records the beginning of uninterrupted
+                      empty demand.
+                    format: date-time
+                    type: string
+                  phase:
+                    description: ActivationPhase describes the operator's durable
+                      replica intent.
+                    enum:
+                    - Dormant
+                    - Activating
+                    - Active
+                    - Draining
+                    type: string
+                  readyBy:
+                    description: ReadyBy is the deadline for the current cold start.
+                    format: date-time
+                    type: string
+                  reason:
+                    description: Reason is the latest lifecycle or hold reason.
+                    type: string
+                  routingReady:
+                    description: RoutingReady indicates that the client endpoints
+                      route through the activator.
+                    type: boolean
+                required:
+                - phase
+                - reason
+                - routingReady
+                type: object
               autoscaling:
                 description: |-
                   Autoscaling reports what the built-in autoscaler is doing. Nil when it is

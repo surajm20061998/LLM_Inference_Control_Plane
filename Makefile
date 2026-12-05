@@ -547,6 +547,15 @@ e2e-observability-resync: chainsaw ## Run the cluster-scoped resync suite on a d
 preflight: ## Check Docker memory, free disk and competing clusters before building anything.
 	@CLUSTER_NAME=$(CLUSTER_NAME) bash hack/preflight.sh
 
+.PHONY: e2e-scale-zero
+e2e-scale-zero: chainsaw ## Run the activation suite on a dedicated Kind context with the fixture images loaded.
+	@case "$$ACTIVATION_TEST_CONTEXT" in \
+		kind-llmcp-activation-*) ;; \
+		*) echo 'Set ACTIVATION_TEST_CONTEXT to a dedicated kind-llmcp-activation-* context' >&2; exit 1 ;; \
+	esac
+	@"$(CHAINSAW)" test test/chainsaw/14-scale-zero --config test/chainsaw/config.yaml \
+		--kube-context "$$ACTIVATION_TEST_CONTEXT"
+
 .PHONY: e2e-up
 e2e-up: preflight kind-up dev-images dev-deploy ## Bring up a cluster with the operator and the stub images.
 	@echo "Cluster ready. A full standard run also needs: make loadgen-image monitoring-install"

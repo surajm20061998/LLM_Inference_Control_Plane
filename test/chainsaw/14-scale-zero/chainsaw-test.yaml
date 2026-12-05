@@ -1,0 +1,16 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scale-to-zero
+spec:
+  steps:
+    - name: verify-cold-streams-draining-restarts-and-failures
+      try:
+        - script:
+            timeout: 10m
+            shell: bash
+            content: |
+              # Chainsaw supplies a kubeconfig whose active context is named
+              # chainsaw. The verifier matches its node provider IDs against
+              # the dedicated Kind cluster selected by the caller.
+              bash ../../../hack/verify/scale-to-zero.sh chainsaw

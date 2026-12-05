@@ -22,7 +22,7 @@ The original audit baseline is `69c8e35`. Work resumed on 2026-09-06 after usage
 | PR-14a candidate quality gate and reports | Required external Prometheus evidence is scoped to the candidate revision, evaluation run, dataset, and evaluator. Live Kind verified the HTTP-200 quality rejection and stable recovery | — |
 | PR-14b controller-owned evaluator Jobs | Kind verified promotion after a passing Job and controller restart, rollback after a failed score, and isolation from shim counters. Runtime tests cover result validation, deadline handling, and supersession | Live evaluator storage fixture using a PVC |
 | PR-15 sampled shadow evaluation | Implemented a zero-weight Gateway mirror with bounded evaluator replay. Kind verified sampled traffic, exact primary request accounting, overload, expiry, abort, and both quality outcomes | — |
-| PR-16 scale-to-zero | Planned | Activation spike, bounded request handling, and lifecycle acceptance |
+| PR-16 scale-to-zero | Opt-in native activator and controller-owned replica lifecycle. Kind covered cold SSE, bounded admission, stale demand, restart recovery, and the Gateway rollout floor | — |
 
 Release evidence applies to the tested combinations. The deterministic fixture with
 a real Gateway verifies routing, streaming and controller behavior. Accelerator
@@ -117,6 +117,29 @@ the mirror, and reached the first live rung at 50%. Tests also verify that
 queries select the acknowledged candidate's revision and evaluation run.
 
 [Shadow evaluation runbook](shadow-evaluation.md) · [Captured run](shadow-evaluation-evidence.json)
+
+## 2026-12-05 request activation evidence
+
+The KEDA spike woke a `ModelDeployment` through `/scale` and streamed to
+completion. KEDA created an HPA targeting the same resource. PR-16 uses an
+LLMCP activator and leaves replica decisions in the existing controller.
+
+The native Kind fixture verified two concurrent cold streams, one upstream
+forward per request, and HTTP 429 for excess demand. The two admitted cold
+requests waited an average of 17.18 seconds with the deterministic fixture.
+A long-running stream and an unavailable demand endpoint kept serving capacity
+up. Quota, image, and PVC failures each returned HTTP 503. A conflicting HPA
+held the workload warm. Removing it restored scale-to-zero. Envoy Gateway
+streamed from zero and held two ready replicas at the 50% canary rung through
+the idle window. After abort, the model returned to zero.
+
+The manager restart preserved zero serving replicas, and a replacement activator
+accepted and forwarded a new cold stream. Disabling activation from zero
+restored direct serving, removed the activator resources, and preserved the
+control Secret. Kind used locally compiled Linux images while Docker Hub's Go
+base-image fetch was stalled.
+
+[Activation runbook](activation.md) · [Ownership decision](adr/0009-native-activation.md) · [Captured Kind results](activation-evidence.json)
 
 ## 2026-12-03 multi-engine foundation
 

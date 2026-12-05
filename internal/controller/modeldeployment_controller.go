@@ -69,6 +69,9 @@ type ModelDeploymentReconciler struct {
 	Scheme   *runtime.Scheme
 	Recorder events.EventRecorder
 
+	// ManagerNamespace scopes access to the activator's private control port.
+	ManagerNamespace string
+
 	// APIReader reads the ModelDeployment itself straight from the API
 	// server, bypassing the informer cache. Nil falls back to Client.
 	//
@@ -184,6 +187,9 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if err := validateCanaryRouting(&md.Spec); err != nil {
 		return r.failTerminally(ctx, &md, err)
 	}
+	if err := validateActivation(md.Spec.Serving.Activation); err != nil {
+		return r.failTerminally(ctx, &md, err)
+	}
 	if err := validatePlacement(md.Spec.Placement); err != nil {
 		return r.failTerminally(ctx, &md, err)
 	}
@@ -239,6 +245,10 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		if err := r.recordRevision(ctx, &md, rev, snapshot.Raw); err != nil {
 			return ctrl.Result{}, fmt.Errorf("recording revision: %w", err)
 		}
+	}
+
+	if changed, err := r.reconcileActivation(ctx, &md, rev, primaryDep, canaryDep); changed || err != nil {
+		return ctrl.Result{RequeueAfter: staleRequeue}, err
 	}
 
 	// Autoscaling runs BEFORE the rollout is planned, so a scale decision and
@@ -299,7 +309,11 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	// Workload watches handle readiness changes. Timers handle rollout analysis,
 	// autoscaling, and optional monitoring discovery/drift; the earliest wins.
-	return ctrl.Result{RequeueAfter: soonest(soonest(plan.RequeueAfter, scaling.RequeueAfter), verdict.RequeueAfter)}, nil
+	poll := time.Duration(0)
+	if md.Spec.Serving.Activation != nil {
+		poll = activationPoll
+	}
+	return ctrl.Result{RequeueAfter: soonest(soonest(plan.RequeueAfter, scaling.RequeueAfter), soonest(verdict.RequeueAfter, poll))}, nil
 }
 
 // reconcileServing applies the plan for this pass or persists the next

@@ -36,6 +36,7 @@ import (
 	inferencev1alpha1 "github.com/surajm20061998/LLM_Inference_Control_Plane/api/v1alpha1"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/analysis"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/autoscale"
+	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/naming"
 	"github.com/surajm20061998/LLM_Inference_Control_Plane/internal/observability"
 )
 
@@ -85,6 +86,14 @@ func (r *ModelDeploymentReconciler) reconcileAutoscaling(
 	primaryDep, canaryDep *appsv1.Deployment,
 ) (autoscaleVerdict, error) {
 	spec := md.Spec.Autoscaling
+
+	if md.Spec.Serving.Activation != nil && spec.AutoscalingEnabled() {
+		state := md.Status.Activation
+		if state == nil || state.Phase != inferencev1alpha1.ActivationActive || state.Reason == reasonDemandUnavailable {
+			return autoscaleVerdict{Status: metav1.ConditionFalse, Reason: "ActivationPending",
+				Message: "Built-in autoscaling resumes once the activated serving path is ready"}, nil
+		}
+	}
 
 	if !spec.AutoscalingEnabled() {
 		return autoscaleVerdict{
@@ -356,6 +365,11 @@ func (r *ModelDeploymentReconciler) externalScalerConflict(
 		if ref.Kind == kindModelDeployment &&
 			ref.Name == md.Name &&
 			sameGroup(ref.APIVersion, inferencev1alpha1.GroupVersion.Group) {
+			return list.Items[i].Name, nil
+		}
+		if md.Spec.Serving.Activation != nil && ref.Kind == kindAppsDeployment && sameGroup(ref.APIVersion, "apps") &&
+			(ref.Name == naming.PrimaryDeployment(md.Name) || ref.Name == naming.CanaryDeployment(md.Name) ||
+				ref.Name == activationName(md)) {
 			return list.Items[i].Name, nil
 		}
 	}

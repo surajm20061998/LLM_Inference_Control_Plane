@@ -126,6 +126,13 @@ func gatewayRoute(md *inferencev1alpha1.ModelDeployment, weight int32, mirror *s
 			}}},
 		})
 	}
+	if useActivator(md) {
+		// The cold queue owns the wait deadline. A short Gateway request
+		// timeout would disconnect queued clients or truncate a live stream.
+		for _, rule := range rules {
+			rule.(map[string]any)["timeouts"] = map[string]any{"request": "0s"}
+		}
+	}
 	spec := map[string]any{
 		"parentRefs": []any{gatewayParentRef(md)},
 		"rules":      rules,
@@ -147,7 +154,10 @@ func gatewayRoute(md *inferencev1alpha1.ModelDeployment, weight int32, mirror *s
 }
 
 func gatewayBackendService(md *inferencev1alpha1.ModelDeployment, variant inferencev1alpha1.Variant) *corev1ac.ServiceApplyConfiguration {
-	service := buildService(md).WithName(naming.DeploymentFor(md.Name, variant))
+	service := buildDirectService(md).WithName(naming.DeploymentFor(md.Name, variant))
+	if useActivator(md) {
+		return activationPublicService(md, service, variant)
+	}
 	service.Spec.Selector = naming.VariantServiceSelector(md.Name, variant)
 	return service
 }
@@ -159,6 +169,20 @@ func (r *ModelDeploymentReconciler) reconcileGatewayRoute(
 	if err != nil || !present {
 		return err
 	}
+	if err := r.reconcileGatewayBackendServices(ctx, md); err != nil {
+		return err
+	}
+	route := gatewayRoute(md, weight, mirror)
+	if mirror != nil && weight == 0 {
+		return r.applyMirrorRoute(ctx, md, route)
+	}
+	if err := r.applyOwnedOptionalChild(ctx, md, route); err != nil {
+		return fmt.Errorf("applying HTTPRoute %s: %w", route.GetName(), err)
+	}
+	return nil
+}
+
+func (r *ModelDeploymentReconciler) reconcileGatewayBackendServices(ctx context.Context, md *inferencev1alpha1.ModelDeployment) error {
 	for _, variant := range gatewayVariants {
 		desired, renderErr := applyConfigFrom[unstructured.Unstructured](gatewayBackendService(md, variant))
 		if renderErr != nil {
@@ -167,13 +191,6 @@ func (r *ModelDeploymentReconciler) reconcileGatewayRoute(
 		if applyErr := r.applyOwnedOptionalChild(ctx, md, desired); applyErr != nil {
 			return fmt.Errorf("applying Gateway backend Service %s: %w", desired.GetName(), applyErr)
 		}
-	}
-	route := gatewayRoute(md, weight, mirror)
-	if mirror != nil && weight == 0 {
-		return r.applyMirrorRoute(ctx, md, route)
-	}
-	if err := r.applyOwnedOptionalChild(ctx, md, route); err != nil {
-		return fmt.Errorf("applying HTTPRoute %s: %w", route.GetName(), err)
 	}
 	return nil
 }

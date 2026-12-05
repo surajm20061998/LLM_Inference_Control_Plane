@@ -293,7 +293,7 @@ func (r *ModelDeploymentReconciler) reconcileShadowChildren(ctx context.Context,
 		}
 	}
 	dep := shadowDeployment(md, candidate, spec, revision, run)
-	dep.TypeMeta = metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"}
+	dep.TypeMeta = metav1.TypeMeta{APIVersion: appsv1.SchemeGroupVersion.String(), Kind: kindAppsDeployment}
 	obj, err := applyConfigFrom[unstructured.Unstructured](dep)
 	if err != nil {
 		return false, err

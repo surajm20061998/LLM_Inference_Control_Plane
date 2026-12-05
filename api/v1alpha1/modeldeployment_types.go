@@ -35,6 +35,7 @@ const (
 )
 
 // ModelDeploymentSpec defines the desired state of a ModelDeployment.
+// +kubebuilder:validation:XValidation:rule="!has(self.serving) || !has(self.serving.activation) || self.replicas >= 1",message="serving.activation requires an awake replica budget of at least one"
 type ModelDeploymentSpec struct {
 	// Replicas is the TOTAL number of serving pods across all variants
 	// (primary + canary combined).
@@ -44,6 +45,9 @@ type ModelDeploymentSpec struct {
 	// canary the controller distributes this total between the two variants
 	// rather than adding to it — an autoscaler decides how much capacity
 	// exists, the rollout decides how it is split.
+	//
+	// With serving.activation enabled, this is the awake replica budget.
+	// The controller may run zero serving pods while the activator is idle.
 	//
 	// It is a pointer so that "unset" is distinguishable from zero, which
 	// matters when an external autoscaler owns the field.
@@ -255,6 +259,10 @@ type ServingSpec struct {
 	// Runtime configures optional writable scratch mounts for the engine container.
 	// +optional
 	Runtime *ServingRuntimeSpec `json:"runtime,omitempty"`
+
+	// Activation optionally keeps a request listener available while the model scales to zero.
+	// +optional
+	Activation *ActivationSpec `json:"activation,omitempty"`
 }
 
 // ShimSpec configures the llmcp metrics sidecar.
@@ -365,6 +373,9 @@ const (
 
 // ModelDeploymentStatus reports the observed state of a ModelDeployment.
 type ModelDeploymentStatus struct {
+	// Activation is the durable scale-to-zero lifecycle.
+	// +optional
+	Activation *ActivationStatus `json:"activation,omitempty"`
 	// ObservedGeneration is the .metadata.generation this status reflects.
 	// Anything asking "is the rollout finished?" must compare this against
 	// .metadata.generation first, or it will read a stale answer.

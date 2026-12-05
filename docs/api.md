@@ -13,6 +13,69 @@ Package v1alpha1 contains API Schema definitions for the inference v1alpha1 API 
 
 
 
+#### ActivationPhase
+
+_Underlying type:_ _string_
+
+ActivationPhase describes the operator's durable replica intent.
+
+_Validation:_
+- Enum: [Dormant Activating Active Draining]
+
+_Appears in:_
+- [ActivationStatus](#activationstatus)
+
+| Field | Description |
+| --- | --- |
+| `Dormant` | ActivationDormant holds zero serving replicas while the listener accepts demand.<br /> |
+| `Activating` | ActivationStarting restores serving capacity while the request gate is closed.<br /> |
+| `Active` | ActivationActive admits requests through the warmed serving path.<br /> |
+| `Draining` | ActivationDraining closes admission to upstreams before scaling to zero.<br /> |
+
+
+#### ActivationSpec
+
+
+
+ActivationSpec configures a per-ModelDeployment request activator.
+
+
+
+_Appears in:_
+- [ServingSpec](#servingspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `image` _string_ | Image supplies Dockerfile.activator. Pin an image digest in production. |  | MaxLength: 512 <br />MinLength: 1 <br /> |
+| `tokenSecretRef` _[SecretKeySelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core)_ | TokenSecretRef selects a same-namespace shared control credential. |  |  |
+| `idleTimeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | IdleTimeout is how long fresh demand must remain empty before draining. | 5m | Optional: \{\} <br /> |
+| `waitTimeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | WaitTimeout bounds an individual cold request and the startup deadline. | 90s | Optional: \{\} <br /> |
+| `maxPending` _integer_ | MaxPending bounds the number of requests held while the gate is closed. | 32 | Maximum: 256 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `maxRequestBytes` _integer_ | MaxRequestBytes bounds an individual request body. | 262144 | Maximum: 4.194304e+06 <br />Minimum: 256 <br />Optional: \{\} <br /> |
+| `maxBufferedBytes` _integer_ | MaxBufferedBytes bounds all reserved request bodies combined. | 4194304 | Maximum: 1.6777216e+07 <br />Minimum: 256 <br />Optional: \{\} <br /> |
+
+
+#### ActivationStatus
+
+
+
+ActivationStatus persists the lifecycle across controller restarts.
+
+
+
+_Appears in:_
+- [ModelDeploymentStatus](#modeldeploymentstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `phase` _[ActivationPhase](#activationphase)_ |  |  | Enum: [Dormant Activating Active Draining] <br /> |
+| `routingReady` _boolean_ | RoutingReady indicates that the client endpoints route through the activator. |  |  |
+| `reason` _string_ | Reason is the latest lifecycle or hold reason. |  |  |
+| `idleSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | IdleSince records the beginning of uninterrupted empty demand. |  | Optional: \{\} <br /> |
+| `readyBy` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | ReadyBy is the deadline for the current cold start. |  | Optional: \{\} <br /> |
+| `epoch` _string_ | Epoch binds the idle window to one activator process. |  | Optional: \{\} <br /> |
+
+
 #### AnalysisMetric
 
 
@@ -657,7 +720,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `replicas` _integer_ | Replicas is the TOTAL number of serving pods across all variants<br />(primary + canary combined).<br />This field backs the /scale subresource, so `kubectl scale` and any<br />HorizontalPodAutoscaler targeting this resource write here. During a<br />canary the controller distributes this total between the two variants<br />rather than adding to it — an autoscaler decides how much capacity<br />exists, the rollout decides how it is split.<br />It is a pointer so that "unset" is distinguishable from zero, which<br />matters when an external autoscaler owns the field. | 1 | Minimum: 0 <br />Optional: \{\} <br /> |
+| `replicas` _integer_ | Replicas is the TOTAL number of serving pods across all variants<br />(primary + canary combined).<br />This field backs the /scale subresource, so `kubectl scale` and any<br />HorizontalPodAutoscaler targeting this resource write here. During a<br />canary the controller distributes this total between the two variants<br />rather than adding to it — an autoscaler decides how much capacity<br />exists, the rollout decides how it is split.<br />With serving.activation enabled, this is the awake replica budget.<br />The controller may run zero serving pods while the activator is idle.<br />It is a pointer so that "unset" is distinguishable from zero, which<br />matters when an external autoscaler owns the field. | 1 | Minimum: 0 <br />Optional: \{\} <br /> |
 | `model` _[ModelSpec](#modelspec)_ | Model identifies what to serve and where its weights come from. |  | Required: \{\} <br /> |
 | `engine` _[EngineSpec](#enginespec)_ | Engine selects and configures the inference server. |  | Required: \{\} <br /> |
 | `serving` _[ServingSpec](#servingspec)_ | Serving configures the network surface in front of the engine. |  | Optional: \{\} <br /> |
@@ -1207,6 +1270,7 @@ _Appears in:_
 | `startupTimeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | StartupTimeout bounds how long the engine may take to load its model and<br />report healthy before the pod is restarted.<br />Model load dominates startup and varies by orders of magnitude between<br />engines — seconds for a quantized GGUF, minutes for a framework that<br />compiles kernels first — so this is generous by default and is enforced<br />with a startupProbe rather than a livenessProbe. | 300s | Optional: \{\} <br /> |
 | `shim` _[ShimSpec](#shimspec)_ | Shim configures the llmcp metrics sidecar. |  | Optional: \{\} <br /> |
 | `runtime` _[ServingRuntimeSpec](#servingruntimespec)_ | Runtime configures optional writable scratch mounts for the engine container. |  | Optional: \{\} <br /> |
+| `activation` _[ActivationSpec](#activationspec)_ | Activation optionally keeps a request listener available while the model scales to zero. |  | Optional: \{\} <br /> |
 
 
 #### ShadowEvaluationSpec

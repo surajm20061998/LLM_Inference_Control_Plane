@@ -95,6 +95,7 @@ func computeStatus(
 	primaryRevision := firstNonEmpty(obs.PrimaryRevision, obs.Revision)
 
 	status := inferencev1alpha1.ModelDeploymentStatus{
+		Activation:         prev.Activation.DeepCopy(),
 		ObservedGeneration: md.Generation,
 		Selector:           obs.Selector,
 		Endpoint:           obs.Endpoint,
@@ -190,7 +191,7 @@ func computeStatus(
 	// every reconcile, while the actual promotion decision was still pending.
 	// More importantly it keeps lastGoodRevision from ever advancing to a
 	// revision that has only run as a canary.
-	if available && !progressing && !stalled && !canaryActive && !obs.Rollout.Active && primaryRevision != "" {
+	if obs.DesiredReplicas > 0 && available && !progressing && !stalled && !canaryActive && !obs.Rollout.Active && primaryRevision != "" {
 		status.LastGoodRevision = primaryRevision
 	}
 
@@ -583,6 +584,10 @@ func setModelReady(
 	}
 
 	switch {
+	case md.Spec.Serving.Activation != nil && status.Activation != nil && status.Activation.Phase == inferencev1alpha1.ActivationDormant:
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = inferencev1alpha1.ReasonScaledToZero
+		cond.Message = "The model is waiting for incoming demand"
 	case available:
 		cond.Status = metav1.ConditionTrue
 		cond.Reason = inferencev1alpha1.ReasonModelResolved
@@ -630,6 +635,15 @@ func setReady(status *inferencev1alpha1.ModelDeploymentStatus, available, progre
 		ObservedGeneration: generation,
 	}
 	switch {
+	case available && status.Activation != nil && status.Activation.Phase == inferencev1alpha1.ActivationDormant:
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = inferencev1alpha1.ReasonScaledToZero
+		cond.Message = "The activator is waiting for incoming demand"
+		if status.Activation.Reason == reasonDemandUnavailable {
+			cond.Status = metav1.ConditionFalse
+			cond.Reason = status.Activation.Reason
+			cond.Message = "The controller cannot reach the activation demand endpoint"
+		}
 	case available && !progressing:
 		cond.Status = metav1.ConditionTrue
 		cond.Reason = inferencev1alpha1.ReasonRolloutComplete

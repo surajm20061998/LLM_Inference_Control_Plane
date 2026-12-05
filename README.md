@@ -292,7 +292,22 @@ flowchart LR
     split --> canary[Canary replicas]
 ```
 
-Queue depth answers a direct operational question: are requests waiting because all configured engine slots are busy? The recommendation function applies a dead band and asymmetric stabilization before changing `.spec.replicas`. An external HPA can instead target the same `/scale` subresource when built-in autoscaling is disabled.
+Queue depth answers a direct operational question: are requests waiting because all configured engine slots are busy? The recommendation function applies a dead band and asymmetric stabilization before changing `.spec.replicas`. With built-in autoscaling and activation off, an external HPA can target the same `/scale` subresource.
+
+### Wake a model from zero replicas
+
+An internal assistant used a few times a day can release its idle serving capacity while keeping the same URL. With opt-in activation, the first requests wait in a bounded queue while the controller wakes the model. The workload returns to zero after a full idle window, with a serving floor during canaries and active streams. [Configuration and verification](docs/activation.md)
+
+```mermaid
+flowchart LR
+    client[Client or Gateway] --> activator[Request activator]
+    activator -->|Pending and in-flight requests| controller[ModelDeployment controller]
+    controller -->|Wake serving replicas| pods[Serving pods]
+    controller -->|Open gate after readiness| activator
+    activator -->|Forward and stream| pods
+```
+
+In Kind, two concurrent cold requests streamed to completion, a third received HTTP 429, and the workload stayed up while a stream was active. Through Envoy Gateway, a cold request also streamed from zero. A 50% canary kept two replicas ready through the idle window and returned to zero after abort. [Kind evidence](docs/activation-evidence.json)
 
 ## Model delivery
 
@@ -442,7 +457,7 @@ LLMCP is an early `v1alpha1` project. Its current boundary is explicit:
 | Metric identity | **Implemented:** built-in decisions, recording rules, alerts, and dashboards are isolated by namespace and ModelDeployment name. This is metric isolation, not an authorization or multi-tenant security boundary; custom PromQL must use the documented identity variables. |
 | Stream throughput | **Implemented:** content-chunk rate and explicit server-reported output-token rate with a configurable usage-sample floor. Missing usage is not estimated. Deprecated `output_tokens`/TPOT series retain their original chunk-based approximation for compatibility only. |
 | Rollback history | Versioned workload snapshots preserve effective engine/shim images, startup timeout and derived runtime defaults. The v3 format records placement and scratch-volume settings. Active legacy telemetry migration requires an explicit abort. |
-| Autoscaling | Minimum one replica. Scale-to-zero needs an always-available activation/request layer and is not implemented. |
+| Autoscaling | Built-in scaling adjusts the awake replica budget. An optional request activator scales idle deployments to zero and wakes them for bounded queued requests. |
 | Workload placement | Per-revision node selectors, affinity, tolerations, topology spread, PriorityClass and RuntimeClass. NVIDIA GPU quantities are validated and passed to Kubernetes. |
 | Prometheus access | Canary analysis and built-in autoscaling can query HTTPS endpoints with Secret-backed bearer or basic auth, custom CA trust, and mutual TLS. |
 
@@ -460,6 +475,7 @@ The researched implementation sequence is maintained in [`improvement_plan.md`](
 | [Persistent Hub staging](docs/hub-cache.md) | How do I pin and reuse model weights across restarts and rollback? |
 | [Weighted rollout runbook](docs/gateway-routing.md) | How do I run the fixed-capacity Gateway canary and verify rollback? |
 | [Shadow evaluation runbook](docs/shadow-evaluation.md) | How do I sample traffic and score a candidate before it serves clients? |
+| [Scale-to-zero runbook](docs/activation.md) | How do I wake a cold model on demand and keep in-flight streams safe? |
 | [Candidate quality gates](docs/quality-gates.md) | How do I require a dataset-specific score and audit the decision? |
 | [Evaluator Jobs](docs/evaluation-jobs.md) | How do I run a pinned evaluator against a candidate before promotion? |
 | [Improvement execution status](docs/implementation-status.md) | Which researched changes are implemented and which release gates remain? |
@@ -471,6 +487,7 @@ The researched implementation sequence is maintained in [`improvement_plan.md`](
 | [ADR 0006](docs/adr/0006-slo-and-dashboards.md) | Why use TTFT and burn-rate alerts? |
 | [ADR 0007](docs/adr/0007-hardening-and-ci.md) | Which invariants are enforced by CI and lint? |
 | [ADR 0008](docs/adr/0008-versioned-workload-revisions.md) | Which fields define a restorable workload revision? |
+| [ADR 0009](docs/adr/0009-native-activation.md) | Why does the controller own replicas during request activation? |
 
 ## Development and verification
 

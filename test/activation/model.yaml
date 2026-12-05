@@ -1,0 +1,30 @@
+apiVersion: inference.llmcp.io/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: wake-model
+spec:
+  replicas: 1
+  model:
+    name: wake-model
+    source:
+      image: {image: llmcp-quality-model:verify, path: /weights/model.gguf}
+  engine:
+    type: llamacpp
+    image: localhost:5001/llmcp-fakeengine:dev
+    env:
+      - {name: LLMCP_FAKE_LOAD_MS, value: "8000"}
+      - {name: LLMCP_FAKE_TOKENS, value: "12"}
+      - {name: LLMCP_FAKE_ITL_MS, value: "600"}
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 200m, memory: 128Mi}
+  serving:
+    shim: {image: llmcp-quality-shim:verify}
+    activation:
+      image: llmcp-activator:verify
+      tokenSecretRef: {name: activation-control, key: token}
+      idleTimeout: 4s
+      waitTimeout: 40s
+      maxPending: 2
+      maxRequestBytes: 1024
+      maxBufferedBytes: 2048

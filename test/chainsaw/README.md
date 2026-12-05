@@ -41,6 +41,10 @@ make dev-deploy
 make e2e-observability-resync
 ```
 
+Suite `14-scale-zero` restarts the manager during its activation checks. Run it
+with `make e2e-scale-zero` against a dedicated activation cluster with the fixture
+images loaded. [Scale-to-zero runbook](../../docs/activation.md)
+
 Every suite uses the **deterministic stub engine**, not llama.cpp. A real model
 takes minutes to load and its latency varies by orders of magnitude between
 runs, so assertions written against it would be flaky by construction. The stub

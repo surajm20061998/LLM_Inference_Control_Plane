@@ -1,0 +1,68 @@
+{
+  "date": "2026-12-05",
+  "baselineCommit": "75cde73",
+  "environment": {
+    "kubernetes": "v1.35.8",
+    "architecture": "linux/arm64",
+    "gatewayAPI": "v1.6.1",
+    "envoyGateway": "v1.10.0",
+    "chainsaw": "v0.2.15",
+    "fixture": "deterministic engine",
+    "imageBuild": "Locally compiled binaries in scratch images",
+    "controllerImageID": "sha256:0ee9dafd666d52e855defcb67a61e9a8a5891ceeb61eae1926adf30b0ebdc123",
+    "activatorImageID": "sha256:981607ffbf9971fc5324b00290f4eb4c3d15429b32eca189008b1bc4806e394d"
+  },
+  "fixturePolicy": {
+    "idleTimeoutSeconds": 4,
+    "waitTimeoutSeconds": 40,
+    "maxPending": 2,
+    "maxRequestBytes": 1024,
+    "maxBufferedBytes": 2048
+  },
+  "kedaSpike": {
+    "keda": "2.21.0",
+    "httpAddOn": "0.16.0",
+    "scaleTarget": {
+      "owner": "ScaledObject",
+      "target": {
+        "apiVersion": "inference.llmcp.io/v1alpha1",
+        "kind": "ModelDeployment",
+        "name": "spike"
+      }
+    },
+    "streamedFromZero": true,
+    "clientCanceled": true,
+    "routeUpdated": true,
+    "coldTimeoutHTTP": "504"
+  },
+  "nativeService": {
+    "startedDormantWithoutEnginePods": true,
+    "coldSSE": 2,
+    "forwarded": 2,
+    "coldQueueWaitMeanSeconds": 17.182875008499998,
+    "excessHTTP": 429,
+    "heldDuringStream": true,
+    "canceledBeforeForward": true,
+    "staleDemandHeldCapacity": true,
+    "controllerRestartPreservedZero": true,
+    "activatorRestartWokeBackend": true,
+    "failureHTTP": {
+      "quota": 503,
+      "image": 503,
+      "pvc": 503
+    },
+    "disabledFromZeroRestoredDirectServing": true,
+    "disabledRemovedOwnedActivationResources": true,
+    "disabledPreservedControlSecret": true
+  },
+  "nativeGateway": {
+    "gatewaySSEFromZero": true,
+    "weightedCanary": 50,
+    "retainedReadyReplicas": 2,
+    "returnedToZeroAfterAbort": true
+  },
+  "nativeHPAConflict": {
+    "heldWarmDuringHPAConflict": true,
+    "returnedToZeroAfterRemoval": true
+  }
+}
