@@ -27,22 +27,6 @@ spec:
                 phase: Available
                 readyReplicas: 2
 
-    - name: record-the-known-good-revision
-      try:
-        - script:
-            # bash, explicitly. Chainsaw defaults to `sh -c`, and on an Ubuntu runner
-            # /bin/sh is dash — which does not support `set -o pipefail` and aborts the
-            # whole step with "Illegal option". It works on macOS only because /bin/sh
-            # there is bash in POSIX mode, which is exactly why this stayed invisible
-            # locally.
-            shell: bash
-            content: |
-              set -euo pipefail
-              rev=$(kubectl -n $NAMESPACE get modeldeployment rollout-demo \
-                -o jsonpath='{.status.lastGoodRevision}')
-              echo "lastGoodRevision: ${rev}"
-              [ -n "${rev}" ]
-
     - name: a-healthy-change-rolls-out
       try:
         # contextSize is part of the revision payload, so this is the cheapest
@@ -58,6 +42,7 @@ spec:
               kind: ModelDeployment
               metadata:
                 name: rollout-demo
+              (status.observedGeneration == metadata.generation): true
               status:
                 phase: Available
                 readyReplicas: 2
@@ -72,13 +57,23 @@ spec:
 
     - name: a-broken-change-is-reverted
       try:
-        # An image that cannot be pulled never becomes ready, so the Deployment
-        # blows its progress deadline. progressDeadline is 120s in the fixture,
-        # which is why the assert timeout below is generous.
         - script:
             shell: bash
             content: |
-              kubectl -n $NAMESPACE patch modeldeployment rollout-demo --type=merge \
+              set -euo pipefail
+              revision=$(kubectl -n "$NAMESPACE" get modeldeployment rollout-demo \
+                -o jsonpath='{.status.lastGoodRevision}')
+              test -n "$revision"
+              printf '%s' "$revision"
+            outputs:
+              - name: stableRevision
+                value: ($stdout)
+        # The image pull failure triggers the deadline. Check the settled
+        # rollback after the controller restores the last good revision.
+        - script:
+            shell: bash
+            content: |
+              kubectl -n "$NAMESPACE" patch modeldeployment rollout-demo --type=merge \
                 -p '{"spec":{"engine":{"image":"localhost:5001/llmcp-does-not-exist:v0"}}}'
         - assert:
             timeout: 6m
@@ -87,29 +82,40 @@ spec:
               kind: ModelDeployment
               metadata:
                 name: rollout-demo
+              (status.observedGeneration == metadata.generation): true
+              spec:
+                engine:
+                  image: localhost:5001/llmcp-does-not-exist:v0
               status:
-                # Looked up by JMESPath, not by position. Chainsaw compares arrays
-                # element by element BY INDEX, and status.conditions[0] is SpecValid —
-                # so a positional assertion here silently checks the wrong condition.
+                phase: Available
+                readyReplicas: 2
+                lastGoodRevision: ($stableRevision)
+                (canary.failedRevision != null && canary.failedRevision != '' && canary.failedRevision != $stableRevision): true
                 (conditions[?type == 'Progressing'] | [0].status): "False"
-                (conditions[?type == 'Progressing'] | [0].reason): ProgressDeadlineExceeded
+                (conditions[?type == 'Progressing'] | [0].reason): RevisionRejected
+                (conditions[?type == 'Ready'] | [0].status): "True"
         - assert:
             timeout: 3m
-            # The revert: the primary is back on the image that worked. Asserted
-            # on the DEPLOYMENT rather than the ModelDeployment, because the
-            # spec still names the broken image — a rollback restores what is
-            # RUNNING, and leaves the spec for a human to fix.
             resource:
               apiVersion: apps/v1
               kind: Deployment
               metadata:
                 name: rollout-demo-primary
+              (status.observedGeneration == metadata.generation): true
               spec:
                 template:
+                  metadata:
+                    labels:
+                      llmcp.io/revision: ($stableRevision)
                   spec:
                     containers:
                       - name: engine
                         image: localhost:5001/llmcp-fakeengine:dev
+              status:
+                replicas: 2
+                updatedReplicas: 2
+                readyReplicas: 2
+                availableReplicas: 2
       catch:
         - events: {}
         - describe:

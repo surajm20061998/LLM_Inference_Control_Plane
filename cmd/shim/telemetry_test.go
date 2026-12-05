@@ -82,13 +82,7 @@ func TestUsageObservationDoesNotBufferStream(t *testing.T) {
 			<-release
 			_, _ = io.WriteString(writer, tail)
 		}()
-		return &http.Response{
-			StatusCode:    200,
-			Header:        http.Header{"Content-Type": {contentTypeSSE}},
-			Body:          reader,
-			ContentLength: -1,
-			Request:       r,
-		}, nil
+		return testSSEResponse(r, reader), nil
 	})
 	shim := httptest.NewServer(p.handler())
 	defer shim.Close()

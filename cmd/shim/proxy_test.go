@@ -77,6 +77,16 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
+func testSSEResponse(r *http.Request, body io.ReadCloser) *http.Response {
+	return &http.Response{
+		StatusCode:    http.StatusOK,
+		Header:        http.Header{"Content-Type": {contentTypeSSE}},
+		Body:          body,
+		ContentLength: -1,
+		Request:       r,
+	}
+}
+
 // gather reads one metric family out of the shim's registry.
 func gather(t *testing.T, m *metrics, name string) *dto.MetricFamily {
 	t.Helper()
@@ -190,53 +200,31 @@ func streamingEngine(ttft, itl time.Duration, tokens int) http.Handler {
 
 func TestProxyRecordsTTFTSeparatelyFromDuration(t *testing.T) {
 	const (
-		ttft   = 150 * time.Millisecond
-		itl    = 20 * time.Millisecond
-		tokens = 8
+		tick   = 150 * time.Millisecond
+		tokens = 2
 	)
-	engine := httptest.NewServer(streamingEngine(ttft, itl, tokens))
-	defer engine.Close()
-
-	p, m := newTestProxy(t, engine.URL)
-	shim := httptest.NewServer(p.handler())
-	defer shim.Close()
-
-	resp, err := http.Post(shim.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"stream":true}`))
-	if err != nil {
-		t.Fatalf("POST: %v", err)
+	p, m := newTestProxy(t, "http://engine.test")
+	p.now = fakeClock(time.Unix(0, 0), tick)
+	p.rp.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return testSSEResponse(r, io.NopCloser(strings.NewReader(llamaCPPStream))), nil
+	})
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"stream":true}`))
+	response := httptest.NewRecorder()
+	p.handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Body.String() != llamaCPPStream {
+		t.Fatalf("expected the complete SSE response, got status %d and body %q", response.Code, response.Body)
 	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, body = %q", resp.StatusCode, body)
-	}
-
 	if got := histogramCount(t, m, llmcpmetrics.TTFTSeconds); got != 1 {
 		t.Fatalf("ttft observations = %d, want 1", got)
 	}
-
-	gotTTFT := histogramSum(t, m, llmcpmetrics.TTFTSeconds)
-	gotDuration := histogramSum(t, m, llmcpmetrics.RequestDurationSeconds)
-
-	// The measurement must be near the injected TTFT and clearly below the
-	// total. The generous lower bound tolerates scheduler jitter; the upper
-	// bound is what actually catches the bug this test exists for.
-	if gotTTFT < ttft.Seconds()*0.5 {
-		t.Fatalf("ttft = %.3fs, below the injected %v — the role frame was probably timed", gotTTFT, ttft)
+	// The clock advances at request start, each content frame, and completion.
+	// The first content frame sets TTFT after one tick.
+	if got := histogramSum(t, m, llmcpmetrics.TTFTSeconds); got != tick.Seconds() {
+		t.Fatalf("ttft = %.3fs, want %v", got, tick)
 	}
-	if gotTTFT > ttft.Seconds()*2.5 {
-		t.Fatalf("ttft = %.3fs, far above the injected %v", gotTTFT, ttft)
+	if want, got := (tokens+1)*tick, histogramSum(t, m, llmcpmetrics.RequestDurationSeconds); got != want.Seconds() {
+		t.Fatalf("duration = %.3fs, want %v", got, want)
 	}
-
-	// The exit criterion of the whole sprint, asserted in a unit test: TTFT
-	// must be a genuine fraction of the duration. If the stream were buffered
-	// the two would be equal.
-	if gotTTFT > 0.75*gotDuration {
-		t.Fatalf("ttft %.3fs is not meaningfully below duration %.3fs; the stream is being buffered",
-			gotTTFT, gotDuration)
-	}
-
 	if got := counterFor(t, m, llmcpmetrics.OutputTokensTotal, nil); got != tokens {
 		t.Fatalf("output tokens = %v, want %d", got, tokens)
 	}
@@ -282,14 +270,7 @@ func TestProxyStreamsIncrementally(t *testing.T) {
 			_ = write("data: [DONE]\n\n")
 		}()
 
-		return &http.Response{
-			Status:        "200 OK",
-			StatusCode:    http.StatusOK,
-			Header:        http.Header{"Content-Type": {contentTypeSSE}},
-			Body:          reader,
-			ContentLength: -1,
-			Request:       r,
-		}, nil
+		return testSSEResponse(r, reader), nil
 	})
 	shim := httptest.NewServer(p.handler())
 	defer shim.Close()
