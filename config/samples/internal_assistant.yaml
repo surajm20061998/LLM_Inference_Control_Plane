@@ -1,0 +1,32 @@
+apiVersion: inference.llmcp.io/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: internal-assistant
+spec:
+  replicas: 1
+  model:
+    name: internal-assistant
+    source:
+      image:
+        image: localhost:5001/llmcp-model:qwen3-0.6b-q4km
+        path: /weights/model.gguf
+        pullPolicy: IfNotPresent
+  engine:
+    type: llamacpp
+    image: ghcr.io/ggml-org/llama.cpp:server-b10731
+    imagePullPolicy: IfNotPresent
+    contextSize: 2048
+    maxConcurrency: 1
+    resources:
+      requests: {cpu: "1", memory: 1Gi}
+      limits: {cpu: "2", memory: 2Gi}
+  serving:
+    port: 8080
+    startupTimeout: 120s
+    shim:
+      image: llmcp-assistant-shim:demo
+    activation:
+      image: llmcp-assistant-activator:demo
+      tokenSecretRef: {name: activation-control, key: token}
+      idleTimeout: 15s
+      waitTimeout: 90s

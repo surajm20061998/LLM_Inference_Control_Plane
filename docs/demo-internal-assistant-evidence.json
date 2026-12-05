@@ -1,0 +1,612 @@
+{
+  "date": "2026-12-05",
+  "llmcp_commit": "ccd137a93993f9133e847ab64033275b4639e9d8",
+  "kind_version": "v0.33.0",
+  "engine": "ghcr.io/ggml-org/llama.cpp:server-b10731",
+  "model": "Qwen3-0.6B-Q4_K_M.gguf",
+  "model_gguf_sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+  "model_image_id": "sha256:539d354958e04e4d7d5f173a82b2130ba91273fab8112880900d388b27759b8f",
+  "node_capacity": {
+    "cpu": 6,
+    "memory_ki": 8127532
+  },
+  "engine_limits": {
+    "cpu": 2,
+    "memory_gi": 2,
+    "concurrent_slots": 1
+  },
+  "activation": {
+    "idle_timeout_seconds": 15,
+    "wait_timeout_seconds": 90
+  },
+  "client_path": "ClusterIP Service via kubectl port-forward",
+  "control_image_build": "Locally compiled linux/arm64 binaries in scratch images",
+  "summary": {
+    "cold_first_text_median_ms": 7272.419,
+    "warm_first_text_median_ms": 311.83,
+    "cold_done_median_ms": 7555.135,
+    "warm_done_median_ms": 594.185,
+    "activator_wait_median_ms": 6951.55,
+    "return_to_zero_median_ms": 16789.633,
+    "completed_streams": 10
+  },
+  "answer_returned_in_all_streams": "- **Request location**: IT Service Desk  \n- **Approver**: IT Manager  \n- **Timing**: Within one business day after approval.",
+  "kubernetes": "v1.35.8",
+  "architecture": "arm64",
+  "node_count": 1,
+  "request": {
+    "model": "internal-assistant",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    },
+    "cache_prompt": false,
+    "temperature": 0,
+    "max_tokens": 96,
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are an internal IT help desk assistant. Use only this policy: Employees request VPN access in the Service Desk under Access Requests. Their manager must approve the request. IT provisions access within one business day after approval."
+      },
+      {
+        "role": "user",
+        "content": "How do I get VPN access? Include the request location, approver, and timing in three short bullets."
+      }
+    ]
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "cold": {
+        "http_status": 200,
+        "first_sse_event_ms": 7992.467,
+        "first_visible_content_ms": 7992.544,
+        "last_visible_content_ms": 8264.39,
+        "done_ms": 8274.795,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          7992.544,
+          8002.392,
+          8012.065,
+          8022.363,
+          8033.172,
+          8043.42,
+          8055.589,
+          8063.268,
+          8072.635,
+          8082.531,
+          8094.225,
+          8102.942,
+          8113.051,
+          8122.895,
+          8132.875,
+          8142.565,
+          8152.833,
+          8162.568,
+          8172.252,
+          8182.439,
+          8193.311,
+          8204.125,
+          8215.232,
+          8224.894,
+          8234.808,
+          8244.841,
+          8254.578,
+          8264.39
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "warm": {
+        "http_status": 200,
+        "first_sse_event_ms": 310.857,
+        "first_visible_content_ms": 310.918,
+        "last_visible_content_ms": 584.227,
+        "done_ms": 594.185,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          310.918,
+          320.513,
+          330.661,
+          340.434,
+          350.062,
+          359.855,
+          369.492,
+          379.231,
+          388.906,
+          399.413,
+          409.894,
+          420.008,
+          430.218,
+          440.426,
+          451.273,
+          461.799,
+          472.52,
+          482.777,
+          492.627,
+          503.391,
+          513.561,
+          523.98,
+          534.171,
+          544.093,
+          553.923,
+          563.689,
+          574.117,
+          584.227
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "activator_queue_ms": 7670.876,
+      "warm_done_to_physical_zero_ms": 16789.633,
+      "engine_pod_uid": "f9aad3b3-eb62-4bb6-90f5-dc1fed22f88b",
+      "engine_image_ids": [
+        "sha256:3a2637ffcfee3fadc377178caf1ec802f4ebc8cc31fea6c40a43b97436184604"
+      ],
+      "final_state": {
+        "phase": "Dormant",
+        "awake_budget": 1,
+        "desired": 0,
+        "ready": 0,
+        "engine_pod_uids": [],
+        "activator_pods": 1,
+        "engine_image_ids": []
+      }
+    },
+    {
+      "pair": 2,
+      "cold": {
+        "http_status": 200,
+        "first_sse_event_ms": 7271.706,
+        "first_visible_content_ms": 7271.812,
+        "last_visible_content_ms": 7545.17,
+        "done_ms": 7555.135,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          7271.812,
+          7281.58,
+          7291.605,
+          7301.823,
+          7311.45,
+          7321.554,
+          7331.615,
+          7341.665,
+          7352.383,
+          7362.039,
+          7372.294,
+          7382.705,
+          7393.364,
+          7403.723,
+          7414.601,
+          7424.685,
+          7434.788,
+          7444.359,
+          7454.528,
+          7464.473,
+          7474.533,
+          7484.975,
+          7494.69,
+          7505.071,
+          7514.817,
+          7525.1,
+          7535.385,
+          7545.17
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "warm": {
+        "http_status": 200,
+        "first_sse_event_ms": 311.77,
+        "first_visible_content_ms": 311.83,
+        "last_visible_content_ms": 596.312,
+        "done_ms": 606.674,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          311.83,
+          321.651,
+          332.127,
+          342.705,
+          353.135,
+          363.439,
+          373.643,
+          384.072,
+          394.376,
+          404.444,
+          414.142,
+          424.194,
+          436.032,
+          445.872,
+          456.047,
+          466.705,
+          476.97,
+          490.918,
+          501.022,
+          512.801,
+          522.716,
+          534.279,
+          544.57,
+          556.008,
+          565.511,
+          575.764,
+          586.313,
+          596.312
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "activator_queue_ms": 6945.287,
+      "warm_done_to_physical_zero_ms": 16772.209,
+      "engine_pod_uid": "9c72f24c-fb97-4d24-9273-9511274c64d7",
+      "engine_image_ids": [
+        "sha256:3a2637ffcfee3fadc377178caf1ec802f4ebc8cc31fea6c40a43b97436184604"
+      ],
+      "final_state": {
+        "phase": "Dormant",
+        "awake_budget": 1,
+        "desired": 0,
+        "ready": 0,
+        "engine_pod_uids": [],
+        "activator_pods": 1,
+        "engine_image_ids": []
+      }
+    },
+    {
+      "pair": 3,
+      "cold": {
+        "http_status": 200,
+        "first_sse_event_ms": 7296.937,
+        "first_visible_content_ms": 7297.055,
+        "last_visible_content_ms": 7568.345,
+        "done_ms": 7578.659,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          7297.055,
+          7306.927,
+          7316.802,
+          7326.511,
+          7336.117,
+          7346.21,
+          7356.33,
+          7366.372,
+          7377.542,
+          7388.523,
+          7398.457,
+          7408.375,
+          7418.335,
+          7428.057,
+          7438.402,
+          7448.586,
+          7458.582,
+          7468.413,
+          7478.234,
+          7488.192,
+          7498.14,
+          7508.41,
+          7518.331,
+          7528.421,
+          7538.249,
+          7548.274,
+          7558.256,
+          7568.345
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "warm": {
+        "http_status": 200,
+        "first_sse_event_ms": 310.0,
+        "first_visible_content_ms": 310.062,
+        "last_visible_content_ms": 579.195,
+        "done_ms": 589.643,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          310.062,
+          321.334,
+          331.623,
+          341.164,
+          351.112,
+          360.596,
+          370.272,
+          380.368,
+          390.794,
+          400.377,
+          410.476,
+          420.462,
+          429.977,
+          439.845,
+          449.401,
+          459.599,
+          469.434,
+          479.707,
+          489.693,
+          499.569,
+          509.336,
+          519.933,
+          530.045,
+          539.962,
+          549.89,
+          559.775,
+          569.405,
+          579.195
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "activator_queue_ms": 6958.39,
+      "warm_done_to_physical_zero_ms": 16726.843,
+      "engine_pod_uid": "713a987f-b169-4b95-8ae7-d25d6052f422",
+      "engine_image_ids": [
+        "sha256:3a2637ffcfee3fadc377178caf1ec802f4ebc8cc31fea6c40a43b97436184604"
+      ],
+      "final_state": {
+        "phase": "Dormant",
+        "awake_budget": 1,
+        "desired": 0,
+        "ready": 0,
+        "engine_pod_uids": [],
+        "activator_pods": 1,
+        "engine_image_ids": []
+      }
+    },
+    {
+      "pair": 4,
+      "cold": {
+        "http_status": 200,
+        "first_sse_event_ms": 7272.354,
+        "first_visible_content_ms": 7272.419,
+        "last_visible_content_ms": 7544.282,
+        "done_ms": 7554.554,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          7272.419,
+          7282.159,
+          7291.868,
+          7301.945,
+          7311.931,
+          7322.03,
+          7332.046,
+          7341.984,
+          7352.054,
+          7362.513,
+          7372.515,
+          7382.567,
+          7392.463,
+          7402.579,
+          7412.95,
+          7423.023,
+          7433.117,
+          7442.965,
+          7452.839,
+          7462.962,
+          7473.58,
+          7483.382,
+          7493.425,
+          7503.519,
+          7513.873,
+          7523.648,
+          7534.005,
+          7544.282
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "warm": {
+        "http_status": 200,
+        "first_sse_event_ms": 313.24,
+        "first_visible_content_ms": 313.301,
+        "last_visible_content_ms": 592.2,
+        "done_ms": 603.821,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          313.301,
+          323.59,
+          333.197,
+          343.263,
+          353.063,
+          363.43,
+          373.784,
+          384.028,
+          394.398,
+          404.691,
+          414.687,
+          424.919,
+          435.268,
+          445.337,
+          455.662,
+          465.715,
+          475.706,
+          485.916,
+          496.386,
+          506.273,
+          516.279,
+          526.297,
+          536.311,
+          547.264,
+          558.064,
+          569.639,
+          579.956,
+          592.2
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "activator_queue_ms": 6951.55,
+      "warm_done_to_physical_zero_ms": 17001.878,
+      "engine_pod_uid": "3fcd70a7-cb77-4375-8c5c-44926c045962",
+      "engine_image_ids": [
+        "sha256:3a2637ffcfee3fadc377178caf1ec802f4ebc8cc31fea6c40a43b97436184604"
+      ],
+      "final_state": {
+        "phase": "Dormant",
+        "awake_budget": 1,
+        "desired": 0,
+        "ready": 0,
+        "engine_pod_uids": [],
+        "activator_pods": 1,
+        "engine_image_ids": []
+      }
+    },
+    {
+      "pair": 5,
+      "cold": {
+        "http_status": 200,
+        "first_sse_event_ms": 7079.371,
+        "first_visible_content_ms": 7079.486,
+        "last_visible_content_ms": 7345.648,
+        "done_ms": 7355.953,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          7079.486,
+          7089.469,
+          7099.316,
+          7109.398,
+          7119.287,
+          7129.291,
+          7139.25,
+          7149.257,
+          7159.354,
+          7169.293,
+          7179.243,
+          7188.614,
+          7198.627,
+          7208.335,
+          7218.206,
+          7228.177,
+          7237.709,
+          7247.604,
+          7257.447,
+          7267.25,
+          7277.027,
+          7286.224,
+          7296.055,
+          7306.213,
+          7316.12,
+          7326.098,
+          7335.882,
+          7345.648
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "warm": {
+        "http_status": 200,
+        "first_sse_event_ms": 311.884,
+        "first_visible_content_ms": 311.946,
+        "last_visible_content_ms": 579.763,
+        "done_ms": 589.938,
+        "content_frames": 28,
+        "content_frame_offsets_ms": [
+          311.946,
+          322.234,
+          332.79,
+          342.908,
+          352.674,
+          362.539,
+          372.517,
+          382.232,
+          392.408,
+          401.809,
+          411.488,
+          421.517,
+          431.196,
+          441.037,
+          451.214,
+          460.717,
+          470.791,
+          480.441,
+          490.422,
+          500.331,
+          510.209,
+          520.019,
+          529.684,
+          539.666,
+          549.743,
+          560.243,
+          569.808,
+          579.763
+        ],
+        "usage": {
+          "completion_tokens": 29,
+          "prompt_tokens": 82,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "activator_queue_ms": 6739.714,
+      "warm_done_to_physical_zero_ms": 16987.989,
+      "engine_pod_uid": "841f98ce-f146-4b95-824c-b81806476c90",
+      "engine_image_ids": [
+        "sha256:3a2637ffcfee3fadc377178caf1ec802f4ebc8cc31fea6c40a43b97436184604"
+      ],
+      "final_state": {
+        "phase": "Dormant",
+        "awake_budget": 1,
+        "desired": 0,
+        "ready": 0,
+        "engine_pod_uids": [],
+        "activator_pods": 1,
+        "engine_image_ids": []
+      }
+    }
+  ]
+}

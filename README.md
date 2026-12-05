@@ -307,7 +307,9 @@ flowchart LR
     activator -->|Forward and stream| pods
 ```
 
-In Kind, two concurrent cold requests streamed to completion, a third received HTTP 429, and the workload stayed up while a stream was active. Through Envoy Gateway, a cold request also streamed from zero. A 50% canary kept two replicas ready through the idle window and returned to zero after abort. [Kind evidence](docs/activation-evidence.json)
+With the deterministic test engine in Kind, two concurrent cold requests streamed to completion, a third received HTTP 429, and the workload stayed up while a stream was active. Through Envoy Gateway, a cold request also streamed from zero. A 50% canary kept two replicas ready through the idle window and returned to zero after abort. [Kind evidence](docs/activation-evidence.json)
+
+With real llama.cpp and Qwen3 on a CPU-only Kind node, five cold/warm pairs reached first text in **7.27 s cold** and **0.31 s warm** at the median. The serving Pod was gone **16.79 s** after the final response, including the configured 15-second idle window. [Internal assistant demo](docs/demo-internal-assistant.md)
 
 ## Model delivery
 
