@@ -1,0 +1,175 @@
+{
+  "date": "2026-12-05",
+  "checkoutCommit": "e91eda461dd294bc5711f48c02a5e1489378ab8f",
+  "controllerAndShimBuildCommit": "ccd137a93993f9133e847ab64033275b4639e9d8",
+  "kindVersion": "v0.33.0",
+  "gatewayAPI": "v1.6.1",
+  "envoyGateway": "v1.10.0",
+  "prometheus": "v3.10.0",
+  "engine": "ghcr.io/ggml-org/llama.cpp:server-b10731",
+  "model": "Qwen3-0.6B-Q4_K_M.gguf",
+  "modelImageID": "sha256:539d354958e04e4d7d5f173a82b2130ba91273fab8112880900d388b27759b8f",
+  "modelGGUFSHA256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+  "contextWindowTokens": {
+    "stable": 1024,
+    "candidate": 1536
+  },
+  "analysis": {
+    "metric": "ttft-p95",
+    "limitSeconds": 2,
+    "windowSeconds": 30
+  },
+  "exposureProbe": "GET /v1/models over one HTTP/1.1 connection per sample",
+  "inferenceProbe": "Streaming POST /v1/chat/completions",
+  "candidateFailedP95Seconds": 7.375,
+  "kubernetes": "v1.35.8",
+  "architecture": "arm64",
+  "nodeCount": 1,
+  "stableRevision": "6b988c969b",
+  "baselineChat": {
+    "status": 200,
+    "done": true,
+    "firstTextSeconds": 0.899,
+    "answer": "Access"
+  },
+  "rungs": [
+    {
+      "requestedPercent": 25,
+      "requests": 128,
+      "candidateRequests": 32,
+      "primaryRequests": 96,
+      "observedPercent": 25.0,
+      "clientConnections": 1,
+      "routeGeneration": 2,
+      "stableReady": 2,
+      "candidateReady": 1,
+      "candidatePodUID": "a03d0f99-406f-4429-8120-80bcd7f53747",
+      "candidateRevision": "5578f4965b"
+    },
+    {
+      "requestedPercent": 50,
+      "requests": 128,
+      "candidateRequests": 64,
+      "primaryRequests": 64,
+      "observedPercent": 50.0,
+      "clientConnections": 1,
+      "routeGeneration": 3,
+      "stableReady": 2,
+      "candidateReady": 1,
+      "candidatePodUID": "a03d0f99-406f-4429-8120-80bcd7f53747",
+      "candidateRevision": "5578f4965b"
+    },
+    {
+      "requestedPercent": 75,
+      "requests": 128,
+      "candidateRequests": 96,
+      "primaryRequests": 32,
+      "observedPercent": 75.0,
+      "clientConnections": 1,
+      "routeGeneration": 4,
+      "stableReady": 2,
+      "candidateReady": 1,
+      "candidatePodUID": "a03d0f99-406f-4429-8120-80bcd7f53747",
+      "candidateRevision": "5578f4965b"
+    }
+  ],
+  "candidateImageID": "sha256:3a2637ffcfee3fadc377178caf1ec802f4ebc8cc31fea6c40a43b97436184604",
+  "candidateBaselineP95Seconds": 0.7416666666666666,
+  "fault": {
+    "podUID": "a03d0f99-406f-4429-8120-80bcd7f53747",
+    "engineCPU": "50m",
+    "engineReady": true,
+    "engineRestartCount": 0
+  },
+  "failedCheck": {
+    "message": "7.375 exceeds the maximum of 2",
+    "name": "candidate-ttft-p95",
+    "threshold": "<= 2",
+    "value": "7.375",
+    "verdict": "Fail"
+  },
+  "secondsFromResizeToRejection": 32.49,
+  "rollback": {
+    "failedRevision": "5578f4965b",
+    "restoredRevision": "6b988c969b",
+    "phase": "Available",
+    "primaryReady": 3,
+    "candidatePods": 0,
+    "eventReason": "CanaryRolledBack",
+    "eventMessage": "Rolling back: 1 failed checks reached the threshold of 1"
+  },
+  "recovery": {
+    "requestedPercent": 0,
+    "requests": 128,
+    "candidateRequests": 0,
+    "primaryRequests": 128,
+    "observedPercent": 0.0,
+    "clientConnections": 1
+  },
+  "recoveryChat": {
+    "status": 200,
+    "done": true,
+    "firstTextSeconds": 0.463,
+    "answer": "Access"
+  },
+  "chatTraffic": {
+    "requests": 336,
+    "completedStreams": 330,
+    "httpErrors": 2
+  },
+  "events": [
+    {
+      "reason": "CanaryStarted",
+      "message": "Canary started for revision 5578f4965b"
+    },
+    {
+      "reason": "CanaryAdvanced",
+      "message": "Checks passed; advancing to 50% traffic"
+    },
+    {
+      "reason": "CanaryAdvanced",
+      "message": "Checks passed; advancing to 75% traffic"
+    },
+    {
+      "reason": "CanaryRolledBack",
+      "message": "Rolling back: 1 failed checks reached the threshold of 1"
+    }
+  ],
+  "finalRoute": {
+    "generation": 5,
+    "backendRefs": [
+      {
+        "group": "",
+        "kind": "Service",
+        "name": "cpu-canary-primary",
+        "port": 8080,
+        "weight": 100
+      },
+      {
+        "group": "",
+        "kind": "Service",
+        "name": "cpu-canary-canary",
+        "port": 8080,
+        "weight": 0
+      }
+    ],
+    "status": [
+      {
+        "lastTransitionTime": "2026-12-05T21:51:10Z",
+        "message": "Route is accepted",
+        "observedGeneration": 5,
+        "reason": "Accepted",
+        "status": "True",
+        "type": "Accepted"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T21:51:10Z",
+        "message": "Resolved all the Object references for the Route",
+        "observedGeneration": 5,
+        "reason": "ResolvedRefs",
+        "status": "True",
+        "type": "ResolvedRefs"
+      }
+    ]
+  }
+}

@@ -1,0 +1,144 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: llmcp-cpu-canary
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: cpu-canary
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: cpu-canary
+spec:
+  gatewayClassName: llmcp-cpu-canary
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: cpu-canary
+  listeners:
+    - name: http
+      hostname: cpu-canary.example.test
+      protocol: HTTP
+      port: 80
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cpu-canary-prometheus
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 2s
+      scrape_timeout: 1s
+    scrape_configs:
+      - job_name: inference-shim
+        dns_sd_configs:
+          - names: [cpu-canary-metrics]
+            type: A
+            port: 9090
+            refresh_interval: 2s
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpu-canary-prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: cpu-canary-prometheus}
+  template:
+    metadata:
+      labels: {app: cpu-canary-prometheus}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: prometheus
+          image: quay.io/prometheus/prometheus:v3.10.0
+          args:
+            - --config.file=/config/prometheus.yml
+            - --storage.tsdb.path=/tmp/prometheus
+          ports:
+            - {name: http, containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: cpu-canary-prometheus}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cpu-canary-prometheus
+spec:
+  selector: {app: cpu-canary-prometheus}
+  ports:
+    - {name: http, port: 9090, targetPort: http}
+---
+apiVersion: inference.llmcp.io/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: cpu-canary
+spec:
+  replicas: 3
+  model:
+    name: support-assistant
+    source:
+      image:
+        image: localhost:5001/llmcp-model:qwen3-0.6b-q4km
+        path: /weights/model.gguf
+        pullPolicy: IfNotPresent
+  engine:
+    type: llamacpp
+    image: ghcr.io/ggml-org/llama.cpp:server-b10731
+    imagePullPolicy: IfNotPresent
+    contextSize: 1024
+    maxConcurrency: 1
+    resources:
+      requests: {cpu: 500m, memory: 700Mi}
+      limits: {cpu: "1", memory: 1536Mi}
+  serving:
+    startupTimeout: 120s
+    shim:
+      image: llmcp-cpu-demo-shim:local
+  rollout:
+    type: Canary
+    progressDeadline: 480s
+    canary:
+      stepWeights: [25, 50, 75]
+      requireApproval: true
+      scale: {replicas: 1}
+      trafficRouting:
+        mode: GatewayAPI
+        gatewayAPI:
+          gatewayRef: {name: cpu-canary}
+          sectionName: http
+          hostnames: [cpu-canary.example.test]
+          handoffSurgeReplicas: 1
+      analysis:
+        interval: 3s
+        window: 30s
+        initialDelay: 8s
+        minRequestRate: "50m"
+        failureThreshold: 1
+        onInconclusive: Wait
+        provider:
+          type: Prometheus
+          address: http://cpu-canary-prometheus.llmcp-cpu-canary.svc:9090
+        metrics:
+          - name: candidate-ttft-p95
+            builtin: ttft-p95
+            thresholdRange: {max: "2"}

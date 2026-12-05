@@ -236,7 +236,7 @@ flowchart LR
 
 `status.canary.currentWeight` reports the configured pod ratio in Replica mode and the acknowledged route weight in Gateway mode. `status.canary.observedWeight` reports measured request-start share from a fresh Prometheus window. Gateway weights are relative allocations and individual samples vary. [Gateway API traffic splitting](https://gateway-api.sigs.k8s.io/guides/user-guides/traffic-splitting/)
 
-In a Kind run with Envoy Gateway 1.10.0, the same candidate pod served all three rungs. Each protocol reused one client connection for 256 requests per rung.
+In a Kind run with Envoy Gateway 1.10.0 and the deterministic test engine, the same candidate pod served all three rungs. Each protocol reused one client connection for 256 requests per rung.
 
 | Requested candidate share | HTTP/1.1 candidate requests | HTTP/2 candidate requests | Primary / canary pods |
 |---:|---:|---:|---:|
@@ -246,6 +246,8 @@ In a Kind run with Envoy Gateway 1.10.0, the same candidate pod served all three
 | 0% after rollback | 0 / 64 | 0 / 64 | 4 / 0 |
 
 After an abort at 75%, the Gateway returned new traffic to the original primary and all six in-flight SSE responses finished. In a separate run, an injected candidate-only 5xx regression triggered automatic rollback and sent 0 of 64 recovery requests to the rejected candidate.
+
+With real llama.cpp and Qwen3 on CPU, Envoy routed **32, 64, and 96 of 128** model-list probes to the same candidate Pod at the 25%, 50%, and 75% rungs. Reducing that Pod's CPU at 75% raised its streaming p95 TTFT from **0.74 s to 7.38 s**. The two-second gate triggered automatic rollback to three ready stable replicas, and the candidate received **0 of 128** recovery probes. [CPU canary demo](docs/demo-cpu-canary.md)
 
 ### Shadow evaluation before live canary traffic
 
@@ -469,6 +471,7 @@ The researched implementation sequence is maintained in [`improvement_plan.md`](
 
 | Document | Question answered |
 |---|---|
+| [User manual](docs/user-manual.md) | How do I start the UIs, call a model, manage workloads, and find the available commands? |
 | [Demo guide](docs/demo.md) | How can I demonstrate serving, metrics, rollback, autoscaling, and SLOs? |
 | [API reference](docs/api.md) | What does every CRD field mean? |
 | [SLO runbook](docs/slo.md) | How are the generated alerts calculated and handled? |
