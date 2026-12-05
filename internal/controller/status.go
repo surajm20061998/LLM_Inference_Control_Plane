@@ -161,6 +161,9 @@ func computeStatus(
 	}
 	if status.Canary != nil && md.Spec.Rollout.Canary != nil {
 		status.Canary.Steps = int32(len(md.Spec.Rollout.Canary.StepWeights))
+		if shadowConfig(md) != nil {
+			status.Canary.Steps = int32(len(canaryPlan(md).Weights))
+		}
 	}
 	status.RolloutReports = upsertRolloutReport(prev.RolloutReports, obs.Rollout.Report)
 	status.Autoscaling = obs.Scaling.Autoscaling

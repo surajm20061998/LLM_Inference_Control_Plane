@@ -74,6 +74,14 @@ func gatewayOwner(md *v1alpha1.ModelDeployment, config *v1alpha1.GatewayAPIRouti
 	return copy
 }
 
+type gatewayObservation struct {
+	config *v1alpha1.GatewayAPIRoutingSpec
+	prior  *v1alpha1.CanaryGatewayStatus
+	route  gatewayRouteObservation
+	shadow *v1alpha1.ShadowEvaluationStatus
+	mirror *shadowMirror
+}
+
 func (r *ModelDeploymentReconciler) planServingRollout(
 	ctx context.Context,
 	md *v1alpha1.ModelDeployment,
@@ -96,10 +104,18 @@ func (r *ModelDeploymentReconciler) planServingRollout(
 		desiredWeight = prior.Weight
 	}
 	routeMD := gatewayOwner(md, config)
-	route, err := r.observeGatewayRoute(ctx, routeMD, desiredWeight)
+	var shadow *v1alpha1.ShadowEvaluationStatus
+	var mirror *shadowMirror
+	if config.ShadowEvaluation != nil && !configChanged && inFlight && prior.Stage == "" &&
+		state.Revision == target && state.Step == 0 && !annotationTrue(md, naming.AnnoAbort) {
+		_, count := canary.RungReplicas(canaryPlan(md), replicasFor(md), 0)
+		shadow, mirror = r.observeShadow(ctx, md, target, candidate, count)
+	}
+	route, err := r.observeGatewayRoute(ctx, routeMD, desiredWeight, mirror)
 	if err != nil {
 		return rollout{}, err
 	}
+	shadow, mirror = acknowledgeShadow(shadow, mirror, route)
 
 	if inFlight && prior.Stage != "" {
 		var pods corev1.PodList
@@ -109,6 +125,7 @@ func (r *ModelDeploymentReconciler) planServingRollout(
 		}
 		podCount := int32(len(pods.Items))
 		res := r.planGatewayHandoff(md, target, primary, candidate, route, podCount, configChanged)
+		res.ShadowCleanup = route.Acknowledged && prior.Shadow != nil
 		res.Gateway.SurgeReplicas = max(0, podCount-res.Gateway.TotalReplicas)
 		return res, nil
 	}
@@ -117,46 +134,72 @@ func (r *ModelDeploymentReconciler) planServingRollout(
 			Reason: v1alpha1.ReasonCanaryAborted, Message: "Restoring stable traffic before applying the new rollout configuration"}
 		return startGatewayHandoff(md, primary, candidate, config, route, rollout{Output: out}), nil
 	}
+	observed := gatewayObservation{config: config, prior: prior, route: route, shadow: shadow, mirror: mirror}
+	return r.planGatewayCanary(ctx, md, target, primary, candidate, state, observed, inFlight), nil
+}
 
+func (r *ModelDeploymentReconciler) planGatewayCanary(ctx context.Context, md *v1alpha1.ModelDeployment,
+	target string, primary, candidate *appsv1.Deployment, state canary.State, obs gatewayObservation, inFlight bool,
+) rollout {
+	config, prior, route := obs.config, obs.prior, obs.route
 	plan := canaryPlan(md)
 	weight := canary.RungWeight(plan, state.Step)
-	stableCount, _ := canary.SplitGateway(replicasFor(md), weight, plan.FixedCanaryReplicas)
+	stableCount, _ := canary.RungReplicas(plan, replicasFor(md), weight)
 	gate := canary.RouteObservation{
 		UID: string(route.UID), Generation: route.Generation,
 		Ready: route.Ready && route.Weight == weight && deploymentReadyAt(primary, md.Status.LastGoodRevision, stableCount),
 	}
+	if config.ShadowEvaluation != nil && state.Step == 0 {
+		gate.Ready = gate.Ready && obs.shadow != nil && obs.shadow.Ready
+		if gate.Ready {
+			gate.ShadowRun = obs.shadow.Run
+		}
+	}
 	res := r.planRollout(ctx, md, target, primary, candidate, gate)
+	shadow := preserveShadowEvidence(prior, obs.shadow, res.ShadowResult)
 	if res.Output.Action == canary.ActionPromote || res.Output.Action == canary.ActionRollback {
-		return startGatewayHandoff(md, primary, candidate, config, route, res), nil
+		res = startGatewayHandoff(md, primary, candidate, config, route, res)
+		res.Gateway.Shadow = shadow
+		if shadow != nil {
+			shadow.Ready = false
+		}
+		return res
 	}
 	if inFlight && res.Active && res.CanaryReplicas == 0 && desiredReplicas(candidate) > 0 {
 		// A scale-down made the fixed split impossible. Restore stable
 		// routing before removing the candidate, without rejecting its revision.
 		res.Output.State = state
 		res.Output.Action = canary.ActionRollback
-		return startGatewayHandoff(md, primary, candidate, config, route, res), nil
+		return startGatewayHandoff(md, primary, candidate, config, route, res)
 	}
 
-	weight = 0
-	if res.Active && res.CanaryReplicas > 0 {
-		switch {
-		case deploymentReadyAt(primary, res.PrimaryRevision, res.PrimaryReplicas) &&
-			deploymentReadyAt(candidate, res.CanaryRevision, res.CanaryReplicas):
-			weight = res.Output.DesiredWeight
-		case inFlight && route.Acknowledged && readyReplicasFor(candidate) > 0:
-			weight = route.Weight
-		}
-	}
+	weight = gatewayCanaryWeight(res, primary, candidate, route, inFlight)
 	res.Gateway = &v1alpha1.CanaryGatewayStatus{
 		Config: config, Weight: weight, TotalReplicas: replicasFor(md),
 		PrimaryReplicas: res.PrimaryReplicas, CanaryReplicas: res.CanaryReplicas,
 	}
-	if res.Active && weight != res.Output.DesiredWeight {
+	res.ShadowCleanup = route.Acknowledged && (config.ShadowEvaluation != nil || prior != nil && prior.Shadow != nil)
+	r.planShadowRoute(config.ShadowEvaluation, prior, shadow, obs.mirror, route, &res)
+	if res.Active && res.Gateway.Weight != res.Output.DesiredWeight {
 		route.Ready = false
 		route.Reason = "BackendsNotReady"
 		route.Message = "Waiting for both planned variants before changing Gateway weight"
 	}
-	return gatewayStatus(res, primary, candidate, route), nil
+	return gatewayStatus(res, primary, candidate, route)
+}
+
+func gatewayCanaryWeight(res rollout, primary, candidate *appsv1.Deployment, route gatewayRouteObservation, inFlight bool) int32 {
+	if !res.Active || res.CanaryReplicas == 0 {
+		return 0
+	}
+	if deploymentReadyAt(primary, res.PrimaryRevision, res.PrimaryReplicas) &&
+		deploymentReadyAt(candidate, res.CanaryRevision, res.CanaryReplicas) {
+		return res.Output.DesiredWeight
+	}
+	if inFlight && route.Acknowledged && readyReplicasFor(candidate) > 0 {
+		return route.Weight
+	}
+	return 0
 }
 
 func gatewayStatus(res rollout, primary, candidate *appsv1.Deployment, route gatewayRouteObservation) rollout {
@@ -205,6 +248,12 @@ func startGatewayHandoff(
 	gw := &v1alpha1.CanaryGatewayStatus{
 		Config: config, Stage: stage, TotalReplicas: total, Weight: weight,
 		PrimaryReplicas: primaryCount, CanaryReplicas: candidateCount,
+	}
+	if prior := savedGateway(md); prior != nil {
+		gw.Shadow = prior.Shadow.DeepCopy()
+		if gw.Shadow != nil {
+			gw.Shadow.Ready = false
+		}
 	}
 	res.Gateway = gw
 	res.PersistGatewayIntent = true

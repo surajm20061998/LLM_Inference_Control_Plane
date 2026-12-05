@@ -254,6 +254,8 @@ type RouteObservation struct {
 	UID        string
 	Generation int64
 	Ready      bool
+	// ShadowRun identifies the evaluator of an acknowledged zero-weight route.
+	ShadowRun string
 }
 
 // Observe binds readiness to the current rung before either querying metrics or
@@ -930,10 +932,19 @@ func rollback(in Input, st State, reason, message string) Output {
 }
 
 func splitFor(in Input, weight int32) (primary, canary int32) {
-	if in.Plan.GatewayRouting {
-		return SplitGateway(in.TotalReplicas, weight, in.Plan.FixedCanaryReplicas)
+	return RungReplicas(in.Plan, in.TotalReplicas, weight)
+}
+
+// RungReplicas allocates the first live rung's capacity for the optional
+// zero-weight shadow stage. Request weights remain independent of that split.
+func RungReplicas(plan Plan, total, weight int32) (primary, candidate int32) {
+	if !plan.GatewayRouting {
+		return Split(total, weight)
 	}
-	return Split(in.TotalReplicas, weight)
+	if weight == 0 && len(plan.Weights) > 1 && plan.Weights[0] == 0 {
+		weight = plan.Weights[1]
+	}
+	return SplitGateway(total, weight, plan.FixedCanaryReplicas)
 }
 
 // RungWeight returns the requested weight at the persisted rung.

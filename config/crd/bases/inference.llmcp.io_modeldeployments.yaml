@@ -2835,6 +2835,115 @@ spec:
                                 maxLength: 253
                                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                                 type: string
+                              shadowEvaluation:
+                                description: |-
+                                  ShadowEvaluation adds a zero-weight evaluation stage before live canary traffic.
+                                  Setting it opts in to copying eligible request bodies to a candidate evaluator.
+                                properties:
+                                  contentPattern:
+                                    description: ContentPattern is an RE2 expression
+                                      evaluated on the first assistant response.
+                                    maxLength: 256
+                                    minLength: 1
+                                    type: string
+                                  image:
+                                    description: Image supplies the LLMCP shadow evaluator.
+                                      Pin a digest for deployment.
+                                    maxLength: 512
+                                    minLength: 1
+                                    type: string
+                                  maxConcurrency:
+                                    default: 1
+                                    description: MaxConcurrency limits simultaneous
+                                      evaluations. New copies are dropped when full.
+                                    format: int32
+                                    maximum: 16
+                                    minimum: 1
+                                    type: integer
+                                  maxOutputTokens:
+                                    default: 128
+                                    description: MaxOutputTokens caps generated tokens
+                                      per shadow inference.
+                                    format: int32
+                                    maximum: 512
+                                    minimum: 1
+                                    type: integer
+                                  maxRequestBytes:
+                                    default: 16384
+                                    description: MaxRequestBytes bounds a copied request
+                                      body.
+                                    format: int32
+                                    maximum: 262144
+                                    minimum: 256
+                                    type: integer
+                                  qualityGate:
+                                    description: QualityGate specifies the sample
+                                      and score thresholds for advancing to live traffic.
+                                    properties:
+                                      datasetVersion:
+                                        description: DatasetVersion identifies the
+                                          immutable dataset used to score the candidate.
+                                        maxLength: 128
+                                        pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$
+                                        type: string
+                                      evaluatorVersion:
+                                        description: EvaluatorVersion identifies the
+                                          immutable scoring rules and evaluator.
+                                        maxLength: 128
+                                        pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$
+                                        type: string
+                                      maxAge:
+                                        default: 5m
+                                        description: |-
+                                          MaxAge limits how long a completed evaluation can authorize promotion.
+                                          It must be between 1s and 1h inclusive.
+                                        type: string
+                                      minSamples:
+                                        description: MinSamples is the minimum number
+                                          of scored examples.
+                                        format: int32
+                                        maximum: 100000
+                                        minimum: 1
+                                        type: integer
+                                      minScore:
+                                        anyOf:
+                                        - type: integer
+                                        - type: string
+                                        description: |-
+                                          MinScore is the lowest passing normalized score, greater than zero and
+                                          at most one. For example, "950m" means 95 percent.
+                                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                        x-kubernetes-int-or-string: true
+                                    required:
+                                    - datasetVersion
+                                    - evaluatorVersion
+                                    - minSamples
+                                    - minScore
+                                    type: object
+                                  retention:
+                                    default: 2m
+                                    description: |-
+                                      Retention keeps only aggregate score buckets in memory, from 1s to 10m.
+                                      Prometheus applies its own retention policy to scraped aggregates.
+                                    type: string
+                                  samplePercent:
+                                    description: SamplePercent is the percentage of
+                                      matching requests the Gateway copies.
+                                    format: int32
+                                    maximum: 100
+                                    minimum: 1
+                                    type: integer
+                                  timeout:
+                                    default: 5s
+                                    description: Timeout bounds reading, replaying
+                                      and scoring one request, from 1s to 30s.
+                                    type: string
+                                required:
+                                - contentPattern
+                                - image
+                                - qualityGate
+                                - samplePercent
+                                type: object
                             required:
                             - gatewayRef
                             type: object
@@ -3303,6 +3412,115 @@ spec:
                             maxLength: 253
                             pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                             type: string
+                          shadowEvaluation:
+                            description: |-
+                              ShadowEvaluation adds a zero-weight evaluation stage before live canary traffic.
+                              Setting it opts in to copying eligible request bodies to a candidate evaluator.
+                            properties:
+                              contentPattern:
+                                description: ContentPattern is an RE2 expression evaluated
+                                  on the first assistant response.
+                                maxLength: 256
+                                minLength: 1
+                                type: string
+                              image:
+                                description: Image supplies the LLMCP shadow evaluator.
+                                  Pin a digest for deployment.
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                              maxConcurrency:
+                                default: 1
+                                description: MaxConcurrency limits simultaneous evaluations.
+                                  New copies are dropped when full.
+                                format: int32
+                                maximum: 16
+                                minimum: 1
+                                type: integer
+                              maxOutputTokens:
+                                default: 128
+                                description: MaxOutputTokens caps generated tokens
+                                  per shadow inference.
+                                format: int32
+                                maximum: 512
+                                minimum: 1
+                                type: integer
+                              maxRequestBytes:
+                                default: 16384
+                                description: MaxRequestBytes bounds a copied request
+                                  body.
+                                format: int32
+                                maximum: 262144
+                                minimum: 256
+                                type: integer
+                              qualityGate:
+                                description: QualityGate specifies the sample and
+                                  score thresholds for advancing to live traffic.
+                                properties:
+                                  datasetVersion:
+                                    description: DatasetVersion identifies the immutable
+                                      dataset used to score the candidate.
+                                    maxLength: 128
+                                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$
+                                    type: string
+                                  evaluatorVersion:
+                                    description: EvaluatorVersion identifies the immutable
+                                      scoring rules and evaluator.
+                                    maxLength: 128
+                                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$
+                                    type: string
+                                  maxAge:
+                                    default: 5m
+                                    description: |-
+                                      MaxAge limits how long a completed evaluation can authorize promotion.
+                                      It must be between 1s and 1h inclusive.
+                                    type: string
+                                  minSamples:
+                                    description: MinSamples is the minimum number
+                                      of scored examples.
+                                    format: int32
+                                    maximum: 100000
+                                    minimum: 1
+                                    type: integer
+                                  minScore:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: |-
+                                      MinScore is the lowest passing normalized score, greater than zero and
+                                      at most one. For example, "950m" means 95 percent.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                required:
+                                - datasetVersion
+                                - evaluatorVersion
+                                - minSamples
+                                - minScore
+                                type: object
+                              retention:
+                                default: 2m
+                                description: |-
+                                  Retention keeps only aggregate score buckets in memory, from 1s to 10m.
+                                  Prometheus applies its own retention policy to scraped aggregates.
+                                type: string
+                              samplePercent:
+                                description: SamplePercent is the percentage of matching
+                                  requests the Gateway copies.
+                                format: int32
+                                maximum: 100
+                                minimum: 1
+                                type: integer
+                              timeout:
+                                default: 5s
+                                description: Timeout bounds reading, replaying and
+                                  scoring one request, from 1s to 30s.
+                                type: string
+                            required:
+                            - contentPattern
+                            - image
+                            - qualityGate
+                            - samplePercent
+                            type: object
                         required:
                         - gatewayRef
                         type: object
@@ -3335,6 +3553,165 @@ spec:
                       routeUID:
                         description: RouteUID identifies the HTTPRoute being observed.
                         type: string
+                      shadow:
+                        description: Shadow reports the scoped evidence and route
+                          state of optional shadow evaluation.
+                        properties:
+                          drainUntil:
+                            description: DrainUntil is the deadline for a prior copy
+                              to finish after route withdrawal.
+                            format: date-time
+                            type: string
+                          message:
+                            description: Message describes the current observation.
+                            type: string
+                          ready:
+                            description: Ready indicates an acknowledged mirror to
+                              the ready evaluator.
+                            type: boolean
+                          reason:
+                            description: Reason summarizes readiness or the transition
+                              to live traffic.
+                            type: string
+                          result:
+                            description: Result records the most recent attributable
+                              quality evidence.
+                            properties:
+                              checkedAt:
+                                description: CheckedAt is when the controller evaluated
+                                  the result.
+                                format: date-time
+                                type: string
+                              completedAt:
+                                description: CompletedAt is when the evaluator completed
+                                  the run, when known.
+                                format: date-time
+                                type: string
+                              datasetVersion:
+                                description: DatasetVersion identifies the immutable
+                                  evaluation dataset.
+                                maxLength: 128
+                                type: string
+                              evaluationRun:
+                                description: EvaluationRun identifies the specific
+                                  candidate evaluation.
+                                maxLength: 128
+                                type: string
+                              evaluatorVersion:
+                                description: EvaluatorVersion identifies the immutable
+                                  evaluator.
+                                maxLength: 128
+                                type: string
+                              jobName:
+                                description: JobName identifies the controller-owned
+                                  evaluator Job, when used.
+                                maxLength: 63
+                                type: string
+                              jobUID:
+                                description: JobUID identifies the exact evaluator
+                                  Job from which evidence was read.
+                                maxLength: 128
+                                type: string
+                              message:
+                                description: Message summarizes the evaluation for
+                                  an operator.
+                                maxLength: 256
+                                type: string
+                              minimumSamples:
+                                description: MinimumSamples is the sample floor required
+                                  by the gate.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                              minimumScore:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: MinimumScore is the configured lower
+                                  bound for a passing evaluation.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              reason:
+                                description: Reason explains the verdict in a machine-readable
+                                  form.
+                                maxLength: 128
+                                type: string
+                              sampleCount:
+                                description: |-
+                                  SampleCount is the reported number of evaluated examples. When the source
+                                  supplies no usable sample count, this field is omitted.
+                                format: int32
+                                minimum: 0
+                                type: integer
+                              score:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Score is the reported fraction of examples
+                                  that met the quality criteria.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              scores:
+                                description: Scores records the named aggregate results
+                                  returned by an evaluator Job.
+                                items:
+                                  description: EvaluationScoreResult records a measured
+                                    score and its required minimum.
+                                  properties:
+                                    minimumScore:
+                                      anyOf:
+                                      - type: integer
+                                      - type: string
+                                      description: MinimumScore is the inclusive lower
+                                        bound used to judge this score.
+                                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                      x-kubernetes-int-or-string: true
+                                    name:
+                                      description: Name identifies the configured
+                                        score.
+                                      maxLength: 63
+                                      type: string
+                                    score:
+                                      description: Score preserves the measured decimal
+                                        without rounding across a threshold.
+                                      maxLength: 64
+                                      type: string
+                                  required:
+                                  - minimumScore
+                                  - name
+                                  - score
+                                  type: object
+                                maxItems: 8
+                                type: array
+                                x-kubernetes-list-map-keys:
+                                - name
+                                x-kubernetes-list-type: map
+                              verdict:
+                                description: Verdict classifies the available evidence.
+                                enum:
+                                - Pass
+                                - Fail
+                                - Inconclusive
+                                - Error
+                                type: string
+                            required:
+                            - checkedAt
+                            - datasetVersion
+                            - evaluationRun
+                            - evaluatorVersion
+                            - minimumSamples
+                            - reason
+                            - verdict
+                            type: object
+                          run:
+                            description: Run identifies one candidate Deployment generation
+                              and evaluator policy.
+                            type: string
+                        required:
+                        - message
+                        - ready
+                        - reason
+                        type: object
                       stage:
                         description: |-
                           Stage is the current handoff stage. It is empty during regular analysis

@@ -1,0 +1,50 @@
+apiVersion: inference.llmcp.io/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: shadow-model
+spec:
+  replicas: 2
+  model:
+    name: ticket-classifier
+    source:
+      image:
+        image: llmcp-quality-model:verify
+        path: /weights/model.gguf
+  engine:
+    type: llamacpp
+    image: llmcp-shadow-engine:verify
+  serving:
+    port: 8080
+    shim:
+      image: llmcp-quality-shim:verify
+  rollout:
+    type: Canary
+    progressDeadline: 240s
+    canary:
+      stepWeights: [50]
+      requireApproval: true
+      scale:
+        replicas: 1
+      trafficRouting:
+        mode: GatewayAPI
+        gatewayAPI:
+          gatewayRef:
+            name: shadow-gateway
+          sectionName: http
+          hostnames: [shadow-model.example.test]
+      analysis:
+        interval: 3s
+        window: 10s
+        initialDelay: 2s
+        minRequestRate: "0"
+        provider:
+          address: http://prometheus-operated.monitoring.svc:9090
+        metrics:
+          - name: observable-candidate
+            query: 'sum(llmcp_shim_info{namespace="{{.Namespace}}",model_deployment="{{.ModelDeployment}}",variant="{{.Variant}}"})'
+            thresholdRange:
+              min: "1"
+  observability:
+    serviceMonitor:
+      enabled: true
+      interval: 5s

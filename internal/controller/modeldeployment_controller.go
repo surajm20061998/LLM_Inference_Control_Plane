@@ -340,14 +340,8 @@ func (r *ModelDeploymentReconciler) reconcileServing(
 	if err := r.applyChildren(ctx, desired); err != nil {
 		return plan, nil, err
 	}
-	if gatewayRouteApplicable(plan.Gateway, primary, candidate) {
-		if err := r.reconcileGatewayRoute(ctx, renderMD, plan.Gateway.Weight); err != nil {
-			plan.Gateway.RouteReady = false
-			plan.GatewayReason = "GatewayApplyFailed"
-			plan.GatewayMessage = err.Error()
-			plan.GatewayError = err
-			return plan, nil, nil
-		}
+	if err := r.applyGatewayPlan(ctx, md, renderMD, primary, candidate, &plan); err != nil || plan.GatewayError != nil {
+		return plan, nil, err
 	}
 	if desired.CanaryDeployment == nil {
 		if err := r.deleteCanaryDeployment(ctx, md); err != nil {
@@ -365,6 +359,38 @@ func (r *ModelDeploymentReconciler) reconcileServing(
 		return plan, nil, r.clearRolloutAnnotations(ctx, md)
 	}
 	return plan, nil, nil
+}
+
+func (r *ModelDeploymentReconciler) applyGatewayPlan(ctx context.Context, md, renderMD *inferencev1alpha1.ModelDeployment,
+	primary, candidate *appsv1.Deployment, plan *rollout,
+) error {
+	if gatewayRouteApplicable(plan.Gateway, primary, candidate) {
+		err := r.reconcileGatewayRoute(ctx, renderMD, plan.Gateway.Weight, plan.ShadowMirror)
+		if err != nil && plan.ShadowMirror != nil && !apierrors.IsConflict(err) {
+			plan.Gateway.Shadow = shadowStatus(plan.Gateway.Shadow.Run, shadowReasonRejected,
+				"Could not apply the sampled mirror; continuing to serve the primary")
+			plan.ShadowMirror = nil
+			err = r.reconcileGatewayRoute(ctx, renderMD, plan.Gateway.Weight, nil)
+		}
+		if err != nil {
+			plan.Gateway.RouteReady = false
+			plan.GatewayReason = "GatewayApplyFailed"
+			plan.GatewayMessage = err.Error()
+			plan.GatewayError = err
+			return nil
+		}
+	}
+	if plan.ShadowCleanup {
+		keep := ""
+		if plan.Active && plan.Gateway.Stage == "" && plan.Output.State.Step == 0 && plan.Gateway.Shadow != nil &&
+			plan.Gateway.Shadow.Reason != shadowReasonRejected {
+			keep = plan.Gateway.Shadow.Run
+		}
+		if err := r.retireShadowChildren(ctx, md, keep); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func commitsQualityDecision(plan rollout) bool {

@@ -65,7 +65,7 @@ func gatewayTestConditions(generation int64, types ...string) []any {
 	conditions := make([]any, 0, len(types))
 	for _, conditionType := range types {
 		conditions = append(conditions, map[string]any{
-			"type": conditionType, "status": "True", "observedGeneration": generation,
+			gatewayFieldType: conditionType, "status": "True", "observedGeneration": generation,
 		})
 	}
 	return conditions
@@ -74,7 +74,7 @@ func gatewayTestConditions(generation int64, types ...string) []any {
 func gatewayTestObjects(md *inferencev1alpha1.ModelDeployment, weight int32) (
 	route, gateway, class *unstructured.Unstructured, parent, listenerStatus map[string]any,
 ) {
-	route = gatewayRoute(md, weight)
+	route = gatewayRoute(md, weight, nil)
 	route.SetGeneration(7)
 	route.SetUID("route-uid")
 	parent = map[string]any{
@@ -167,7 +167,7 @@ func TestObserveGatewayRoute(t *testing.T) {
 			r := ModelDeploymentReconciler{
 				Client: fake.NewClientBuilder().WithObjects(route, gateway, class, primary, canary).Build(),
 			}
-			obs, err := r.observeGatewayRoute(t.Context(), md, 50)
+			obs, err := r.observeGatewayRoute(t.Context(), md, 50, nil)
 			if err != nil || obs.Ready != tt.wantReady || obs.Acknowledged != tt.wantAck {
 				t.Fatalf("unexpected observation %+v, error %v", obs, err)
 			}
@@ -185,16 +185,16 @@ func TestOptionalGatewayAPIAndBackends(t *testing.T) {
 		Client:    fake.NewClientBuilder().Build(),
 		Discovery: &discovery.Static{},
 	}
-	if err := r.reconcileGatewayRoute(ctx, md, 50); err != nil {
+	if err := r.reconcileGatewayRoute(ctx, md, 50, nil); err != nil {
 		t.Fatal(err)
 	}
-	obs, err := r.observeGatewayRoute(ctx, md, 50)
+	obs, err := r.observeGatewayRoute(ctx, md, 50, nil)
 	if err != nil || obs.Ready || obs.Reason != "GatewayAPIMissing" {
 		t.Fatalf("missing Gateway APIs should produce a pending observation: %+v, %v", obs, err)
 	}
 
 	r.Discovery = nil
-	if err := r.reconcileGatewayRoute(ctx, md, 50); err != nil {
+	if err := r.reconcileGatewayRoute(ctx, md, 50, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, variant := range []inferencev1alpha1.Variant{inferencev1alpha1.VariantPrimary, inferencev1alpha1.VariantCanary} {
@@ -212,17 +212,17 @@ func TestOptionalGatewayAPIAndBackends(t *testing.T) {
 	if err != nil || route == nil {
 		t.Fatalf("could not read the applied HTTPRoute: %v", err)
 	}
-	if weight, matches := gatewayRouteWeight(md, route); !matches || weight != 50 || !metav1.IsControlledBy(route, md) {
+	if weight, matches := gatewayRouteWeight(md, route, nil); !matches || weight != 50 || !metav1.IsControlledBy(route, md) {
 		t.Fatalf("unexpected managed route: %v", route)
 	}
 }
 
 func TestGatewayRoutingPreservesUnownedRoute(t *testing.T) {
 	md := testGatewayModelDeployment()
-	foreign := gatewayRoute(md, 25)
+	foreign := gatewayRoute(md, 25, nil)
 	foreign.SetOwnerReferences(nil)
 	r := ModelDeploymentReconciler{Client: fake.NewClientBuilder().WithObjects(foreign).Build()}
-	if err := r.reconcileGatewayRoute(t.Context(), md, 50); err == nil || !strings.Contains(err.Error(), "not owned") {
+	if err := r.reconcileGatewayRoute(t.Context(), md, 50, nil); err == nil || !strings.Contains(err.Error(), "not owned") {
 		t.Fatalf("applying a route over a foreign object returned %v", err)
 	}
 	// First removal requests deletion of the owned Services. A subsequent pass

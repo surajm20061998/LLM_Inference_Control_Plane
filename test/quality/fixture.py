@@ -41,6 +41,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        delay = int(os.environ.get("LLMCP_QUALITY_DELAY_MS", "0"))
+        if delay:
+            time.sleep(delay / 1000)
         priority = ANSWERS.get(body["messages"][0]["content"], "routine")
         if os.environ.get("LLMCP_QUALITY_WRONG") == "true":
             priority = "routine" if priority == "urgent" else "urgent"

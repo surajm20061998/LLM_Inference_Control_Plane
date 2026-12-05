@@ -638,6 +638,10 @@ type CanaryGatewayStatus struct {
 	// new requests to a backend.
 	// +optional
 	DrainUntil *metav1.Time `json:"drainUntil,omitempty"`
+
+	// Shadow reports the scoped evidence and route state of optional shadow evaluation.
+	// +optional
+	Shadow *ShadowEvaluationStatus `json:"shadow,omitempty"`
 }
 
 // Resolved accessors for AnalysisSpec, so no caller repeats a default.

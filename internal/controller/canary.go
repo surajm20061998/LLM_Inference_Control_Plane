@@ -91,6 +91,9 @@ type rollout struct {
 
 	// Gateway carries the route intent and the durable capacity handoff.
 	Gateway              *inferencev1alpha1.CanaryGatewayStatus
+	ShadowMirror         *shadowMirror
+	ShadowResult         *inferencev1alpha1.QualityGateResult
+	ShadowCleanup        bool
 	GatewayReason        string
 	GatewayMessage       string
 	GatewayError         error
@@ -297,6 +300,14 @@ func (r *ModelDeploymentReconciler) planCanary(
 	wanted := md.Spec.Rollout.Canary
 	qualitySpec := wanted.Analysis.QualityGate
 	evaluationRun := evaluationRunFor(in, qualitySpec != nil)
+	shadow := shadowConfig(md)
+	shadowStage := shadow != nil && in.State.Step == 0
+	var shadowResult *inferencev1alpha1.QualityGateResult
+	if shadowStage {
+		// A missing or stale sample can never opt into the operator's
+		// operational Inconclusive=Promote action.
+		in.Plan.OnInconclusive = inferencev1alpha1.InconclusiveWait
+	}
 
 	// Analysis is run ONLY when the state machine says a round is due. The
 	// alternative — querying on every reconcile — would put Prometheus in the
@@ -306,7 +317,14 @@ func (r *ModelDeploymentReconciler) planCanary(
 	scopePending := false
 	scopeMessage := ""
 	if !in.Aborted && state.Revision == target && canary.DueForAnalysis(now, plan, in.State) {
-		if !in.State.MetricScopeReady {
+		if shadowStage {
+			result := r.readShadowEvidence(ctx, md, shadow, in)
+			shadowResult = &result
+			round := canary.Aggregate([]inferencev1alpha1.MetricCheck{{
+				Name: "shadow-quality", Verdict: result.Verdict, Message: result.Message,
+			}})
+			in.Round = &round
+		} else if !in.State.MetricScopeReady {
 			// Next with no round is a pure preview of the current replica split.
 			// The schema handshake is intentionally outside Aggregate: absence
 			// of migration data must hold, not spend an error/inconclusive budget.
@@ -319,7 +337,7 @@ func (r *ModelDeploymentReconciler) planCanary(
 				in.State.MetricScopeReady = true
 			}
 		}
-		if !scopePending {
+		if !shadowStage && !scopePending {
 			round := r.analyse(ctx, md, state.Revision, evaluationRun)
 			in.Round = &round
 			log.V(1).Info("Analysis round", "verdict", round.Verdict, "checks", len(round.Checks))
@@ -329,6 +347,12 @@ func (r *ModelDeploymentReconciler) planCanary(
 	out := canary.Next(in)
 	out, quality := r.requireCandidateQuality(ctx, md, in, out, wanted, evaluationRun)
 	out.EvaluationRun = reportedEvaluationRun(md, out, quality, wanted, evaluationRun)
+	if shadowStage && shadowResult != nil {
+		out.EvaluationRun = shadowResult.EvaluationRun
+		if out.Action != canary.ActionAdvance {
+			out.Message = shadowResult.Message
+		}
+	}
 	if scopePending {
 		out.Reason = inferencev1alpha1.ReasonMetricsScopePending
 		out.Message = scopeMessage
@@ -345,6 +369,13 @@ func (r *ModelDeploymentReconciler) planCanary(
 		PrimaryReplicas: out.Primary,
 		CanaryReplicas:  out.Canary,
 		RequeueAfter:    out.RequeueAfter,
+		ShadowResult:    shadowResult,
+	}
+	if shadowStage && out.Action == canary.ActionRollback && shadowResult != nil {
+		res.Report = qualityRolloutReport(out, nil, md.Status, shadowResult, plan.Window)
+	} else if !shadowStage && quality == nil && savedGateway(md) != nil && savedGateway(md).Shadow != nil &&
+		(out.Action == canary.ActionPause || out.Action == canary.ActionPromote || out.Action == canary.ActionRollback) {
+		res.Report = qualityRolloutReport(out, in.Round, md.Status, savedGateway(md).Shadow.Result, plan.Window)
 	}
 
 	switch out.Action {
@@ -529,6 +560,9 @@ func canaryPlan(md *inferencev1alpha1.ModelDeployment) canary.Plan {
 		// configuration where a canary can outlive the rollout that owns it.
 		ProgressDeadline: time.Duration(progressDeadlineSeconds(md)) * time.Second,
 	}
+	if shadowConfig(md) != nil {
+		plan.Weights = append([]int32{0}, plan.Weights...)
+	}
 
 	return plan
 }
@@ -557,7 +591,10 @@ func validateCanaryRouting(spec *inferencev1alpha1.ModelDeploymentSpec) error {
 		if weights := c.StepLadder(); weights[len(weights)-1] == 100 {
 			return fmt.Errorf("GatewayAPI traffic weights must be below 100; full traffic is reserved for the capacity handoff")
 		}
-		return nil
+		return validateShadow(c.TrafficRouting.GatewayAPI.ShadowEvaluation, c.Analysis.Provider)
+	}
+	if c.TrafficRouting.GatewayAPI != nil && c.TrafficRouting.GatewayAPI.ShadowEvaluation != nil {
+		return fmt.Errorf("shadowEvaluation requires GatewayAPI traffic routing")
 	}
 	if c.Scale == nil {
 		return nil

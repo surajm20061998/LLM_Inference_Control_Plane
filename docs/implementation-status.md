@@ -21,7 +21,7 @@ The original audit baseline is `69c8e35`. Work resumed on 2026-09-06 after usage
 | PR-13b–c GPU engine candidates | Unregistered vLLM and SGLang adapters render the pinned images through the controller pod builder. Both have an executable runtime probe | Run the probe on trusted GPU hardware, then complete API registration and rollout acceptance |
 | PR-14a candidate quality gate and reports | Required external Prometheus evidence is scoped to the candidate revision, evaluation run, dataset, and evaluator. Live Kind verified the HTTP-200 quality rejection and stable recovery | — |
 | PR-14b controller-owned evaluator Jobs | Kind verified promotion after a passing Job and controller restart, rollback after a failed score, and isolation from shim counters. Runtime tests cover result validation, deadline handling, and supersession | Live evaluator storage fixture using a PVC |
-| PR-15 sampled shadow evaluation | Planned | Gateway mirroring, bounded evaluator proxy, and live sampling evidence |
+| PR-15 sampled shadow evaluation | Implemented a zero-weight Gateway mirror with bounded evaluator replay. Kind verified sampled traffic, exact primary request accounting, overload, expiry, abort, and both quality outcomes | — |
 | PR-16 scale-to-zero | Planned | Activation spike, bounded request handling, and lifecycle acceptance |
 
 Release evidence applies to the tested combinations. The deterministic fixture with
@@ -101,6 +101,22 @@ manager Pod UID and zero restarts. Local HTTPS tests also verified bearer auth,
 hostname and CA verification, and rejection of redirects.
 
 [Secured Prometheus queries](prometheus-auth.md)
+
+## 2026-12-04 shadow evaluation evidence
+
+Envoy Gateway 1.10.0 mirrored 125 of 512 chat requests at a configured 25% sample.
+All 512 responses matched the primary's expected answer. Prometheus recorded
+512 primary starts and zero production starts on the candidate. The overloaded
+single-slot evaluator scored three copies and dropped 122. The fixture exercised
+default-off routing, unsupported Gateway capability, evidence expiry, and mirror
+withdrawal on abort.
+
+A separate unhealthy candidate scored 0/32 and rolled back to the original
+primary at zero live candidate weight. A healthy candidate scored 40/40, drained
+the mirror, and reached the first live rung at 50%. Tests also verify that
+queries select the acknowledged candidate's revision and evaluation run.
+
+[Shadow evaluation runbook](shadow-evaluation.md) · [Captured run](shadow-evaluation-evidence.json)
 
 ## 2026-12-03 multi-engine foundation
 

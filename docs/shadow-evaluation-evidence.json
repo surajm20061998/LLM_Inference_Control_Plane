@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-04",
+  "environment": {
+    "kubernetes": "v1.35.8",
+    "architecture": "arm64",
+    "gatewayAPI": "v1.6.1",
+    "envoyGateway": "v1.10.0",
+    "kubePrometheusStack": "88.6.2",
+    "controllerImageID": "sha256:e9a030ea90761e7d1765ac6915e3a467745297d3b1b7cf9922a01da9054fb8ae"
+  },
+  "sampling": {
+    "clientRequests": 512,
+    "matchingPrimaryResponses": 512,
+    "primaryRequestStarts": 512,
+    "canaryRequestStarts": 0,
+    "mirrorCopies": 125,
+    "overloadDrops": 122,
+    "scored": 3,
+    "configuredPercent": 25,
+    "measuredPercent": 24.4140625
+  },
+  "lifecycle": {
+    "defaultDisabled": true,
+    "unsupportedVisible": true,
+    "expiredEvidence": true,
+    "detachedOnAbort": true
+  },
+  "rejectedCandidate": {
+    "candidateRevision": "9584697d4",
+    "confirmedStableRevision": "6674c67f9f",
+    "sampleCount": 32,
+    "score": "0",
+    "outcome": "RolledBack",
+    "finalCandidateWeight": 0
+  },
+  "passingCandidate": {
+    "sampleCount": 40,
+    "score": "1",
+    "shadowStage": "ShadowComplete",
+    "acknowledgedLiveWeight": 50
+  }
+}

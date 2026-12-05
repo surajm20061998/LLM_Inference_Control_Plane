@@ -276,6 +276,7 @@ _Appears in:_
 | `primaryReadyReplicas` _integer_ | PrimaryReadyReplicas is the observed ready primary capacity. The<br />candidate's ready capacity is reported in status.canary.readyReplicas. |  |  |
 | `surgeReplicas` _integer_ | SurgeReplicas is the desired capacity in excess of the steady target. |  |  |
 | `drainUntil` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | DrainUntil is the earliest cleanup time after the Gateway stops sending<br />new requests to a backend. |  | Optional: \{\} <br /> |
+| `shadow` _[ShadowEvaluationStatus](#shadowevaluationstatus)_ | Shadow reports the scoped evidence and route state of optional shadow evaluation. |  | Optional: \{\} <br /> |
 
 
 #### CanaryReadinessTarget
@@ -509,6 +510,7 @@ _Appears in:_
 | `sectionName` _string_ | SectionName selects a Gateway listener by name. When omitted, the route<br />can attach to any compatible listener that allows it. |  | MaxLength: 253 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br />Optional: \{\} <br /> |
 | `hostnames` _string array_ | Hostnames match the HTTP Host header. When omitted, the chosen listener<br />controls the hostnames. Use a dedicated listener or hostname per route. |  | MaxItems: 16 <br />items:MaxLength: 253 <br />items:Pattern: `^(\*\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` <br />Optional: \{\} <br /> |
 | `handoffSurgeReplicas` _integer_ | HandoffSurgeReplicas limits the additional pods allowed during the<br />promotion or rollback handoff. Zero requires all handoff steps to fit<br />within steady capacity. | 1 | Maximum: 100 <br />Minimum: 0 <br />Optional: \{\} <br /> |
+| `shadowEvaluation` _[ShadowEvaluationSpec](#shadowevaluationspec)_ | ShadowEvaluation adds a zero-weight evaluation stage before live canary traffic.<br />Setting it opts in to copying eligible request bodies to a candidate evaluator. |  | Optional: \{\} <br /> |
 
 
 #### GatewayReference
@@ -910,6 +912,7 @@ QualityGateResult records the aggregate result of the required evaluation.
 
 _Appears in:_
 - [RolloutReport](#rolloutreport)
+- [ShadowEvaluationStatus](#shadowevaluationstatus)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -941,6 +944,7 @@ revision-scoped quality score on the configured Prometheus provider.
 
 _Appears in:_
 - [AnalysisSpec](#analysisspec)
+- [ShadowEvaluationSpec](#shadowevaluationspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -1203,6 +1207,51 @@ _Appears in:_
 | `startupTimeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | StartupTimeout bounds how long the engine may take to load its model and<br />report healthy before the pod is restarted.<br />Model load dominates startup and varies by orders of magnitude between<br />engines — seconds for a quantized GGUF, minutes for a framework that<br />compiles kernels first — so this is generous by default and is enforced<br />with a startupProbe rather than a livenessProbe. | 300s | Optional: \{\} <br /> |
 | `shim` _[ShimSpec](#shimspec)_ | Shim configures the llmcp metrics sidecar. |  | Optional: \{\} <br /> |
 | `runtime` _[ServingRuntimeSpec](#servingruntimespec)_ | Runtime configures optional writable scratch mounts for the engine container. |  | Optional: \{\} <br /> |
+
+
+#### ShadowEvaluationSpec
+
+
+
+ShadowEvaluationSpec configures the bounded shadow evaluator.
+
+
+
+_Appears in:_
+- [GatewayAPIRoutingSpec](#gatewayapiroutingspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `image` _string_ | Image supplies the LLMCP shadow evaluator. Pin a digest for deployment. |  | MaxLength: 512 <br />MinLength: 1 <br /> |
+| `samplePercent` _integer_ | SamplePercent is the percentage of matching requests the Gateway copies. |  | Maximum: 100 <br />Minimum: 1 <br /> |
+| `contentPattern` _string_ | ContentPattern is an RE2 expression evaluated on the first assistant response. |  | MaxLength: 256 <br />MinLength: 1 <br /> |
+| `qualityGate` _[QualityGateSpec](#qualitygatespec)_ | QualityGate specifies the sample and score thresholds for advancing to live traffic. |  |  |
+| `maxConcurrency` _integer_ | MaxConcurrency limits simultaneous evaluations. New copies are dropped when full. | 1 | Maximum: 16 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `maxRequestBytes` _integer_ | MaxRequestBytes bounds a copied request body. | 16384 | Maximum: 262144 <br />Minimum: 256 <br />Optional: \{\} <br /> |
+| `maxOutputTokens` _integer_ | MaxOutputTokens caps generated tokens per shadow inference. | 128 | Maximum: 512 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | Timeout bounds reading, replaying and scoring one request, from 1s to 30s. | 5s | Optional: \{\} <br /> |
+| `retention` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#duration-v1-meta)_ | Retention keeps only aggregate score buckets in memory, from 1s to 10m.<br />Prometheus applies its own retention policy to scraped aggregates. | 2m | Optional: \{\} <br /> |
+
+
+#### ShadowEvaluationStatus
+
+
+
+ShadowEvaluationStatus describes a candidate's shadow-only stage.
+
+
+
+_Appears in:_
+- [CanaryGatewayStatus](#canarygatewaystatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `run` _string_ | Run identifies one candidate Deployment generation and evaluator policy. |  | Optional: \{\} <br /> |
+| `ready` _boolean_ | Ready indicates an acknowledged mirror to the ready evaluator. |  |  |
+| `reason` _string_ | Reason summarizes readiness or the transition to live traffic. |  |  |
+| `message` _string_ | Message describes the current observation. |  |  |
+| `result` _[QualityGateResult](#qualitygateresult)_ | Result records the most recent attributable quality evidence. |  | Optional: \{\} <br /> |
+| `drainUntil` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#time-v1-meta)_ | DrainUntil is the deadline for a prior copy to finish after route withdrawal. |  | Optional: \{\} <br /> |
 
 
 #### ShimSpec

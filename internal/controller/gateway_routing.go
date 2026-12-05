@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -43,10 +44,14 @@ import (
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways;gatewayclasses,verbs=get
 
 const (
-	gatewayGroup      = "gateway.networking.k8s.io"
-	gatewayFieldGroup = "group"
-	gatewayFieldKind  = "kind"
-	gatewayFieldSpec  = "spec"
+	gatewayKindService = "Service"
+	gatewayFieldType   = "type"
+	gatewayFieldPort   = "port"
+	gatewayFieldName   = "name"
+	gatewayGroup       = "gateway.networking.k8s.io"
+	gatewayFieldGroup  = "group"
+	gatewayFieldKind   = "kind"
+	gatewayFieldSpec   = "spec"
 )
 
 var (
@@ -58,13 +63,15 @@ var (
 )
 
 type gatewayRouteObservation struct {
-	Ready        bool
-	Acknowledged bool
-	Weight       int32
-	Generation   int64
-	UID          types.UID
-	Reason       string
-	Message      string
+	Ready          bool
+	Acknowledged   bool
+	Weight         int32
+	Generation     int64
+	UID            types.UID
+	Reason         string
+	Message        string
+	Mirror         bool
+	MirrorRejected bool
 }
 
 func gatewayRoutingEnabled(md *inferencev1alpha1.ModelDeployment) bool {
@@ -79,7 +86,7 @@ func gatewayParentRef(md *inferencev1alpha1.ModelDeployment) map[string]any {
 		namespace = md.Namespace
 	}
 	ref := map[string]any{
-		gatewayFieldGroup: gatewayGroup, gatewayFieldKind: "Gateway", "namespace": namespace, "name": config.GatewayRef.Name,
+		gatewayFieldGroup: gatewayGroup, gatewayFieldKind: "Gateway", "namespace": namespace, gatewayFieldName: config.GatewayRef.Name,
 	}
 	if config.SectionName != "" {
 		ref["sectionName"] = config.SectionName
@@ -87,25 +94,41 @@ func gatewayParentRef(md *inferencev1alpha1.ModelDeployment) map[string]any {
 	return ref
 }
 
-func gatewayRoute(md *inferencev1alpha1.ModelDeployment, weight int32) *unstructured.Unstructured {
+func gatewayRoute(md *inferencev1alpha1.ModelDeployment, weight int32, mirror *shadowMirror) *unstructured.Unstructured {
 	port := md.Spec.Serving.Port
 	if port == 0 {
 		port = naming.ServicePort
 	}
 	backend := func(name string, backendWeight int32) map[string]any {
 		return map[string]any{
-			gatewayFieldGroup: "", gatewayFieldKind: "Service", "name": name, "port": int64(port), "weight": int64(backendWeight),
+			gatewayFieldGroup: "", gatewayFieldKind: gatewayKindService, gatewayFieldName: name, gatewayFieldPort: int64(port), "weight": int64(backendWeight),
 		}
+	}
+	backends := []any{
+		backend(naming.PrimaryDeployment(md.Name), 100-weight),
+		backend(naming.CanaryDeployment(md.Name), weight),
+	}
+	rules := []any{map[string]any{
+		"matches":     []any{map[string]any{"path": map[string]any{gatewayFieldType: "PathPrefix", "value": "/"}}},
+		"backendRefs": backends,
+	}}
+	if mirror != nil && weight == 0 {
+		rules = append(rules, map[string]any{
+			"matches": []any{map[string]any{"method": "POST", "path": map[string]any{
+				gatewayFieldType: "Exact", "value": "/v1/chat/completions",
+			}}},
+			"backendRefs": backends,
+			"filters": []any{map[string]any{gatewayFieldType: "RequestMirror", "requestMirror": map[string]any{
+				"percent": int64(mirror.percent),
+				"backendRef": map[string]any{
+					gatewayFieldGroup: "", gatewayFieldKind: gatewayKindService, gatewayFieldName: mirror.name, gatewayFieldPort: int64(shadowHTTPPort),
+				},
+			}}},
+		})
 	}
 	spec := map[string]any{
 		"parentRefs": []any{gatewayParentRef(md)},
-		"rules": []any{map[string]any{
-			"matches": []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/"}}},
-			"backendRefs": []any{
-				backend(naming.PrimaryDeployment(md.Name), 100-weight),
-				backend(naming.CanaryDeployment(md.Name), weight),
-			},
-		}},
+		"rules":      rules,
 	}
 	if hosts := md.Spec.Rollout.Canary.TrafficRouting.GatewayAPI.Hostnames; len(hosts) != 0 {
 		values := make([]any, len(hosts))
@@ -130,7 +153,7 @@ func gatewayBackendService(md *inferencev1alpha1.ModelDeployment, variant infere
 }
 
 func (r *ModelDeploymentReconciler) reconcileGatewayRoute(
-	ctx context.Context, md *inferencev1alpha1.ModelDeployment, weight int32,
+	ctx context.Context, md *inferencev1alpha1.ModelDeployment, weight int32, mirror *shadowMirror,
 ) error {
 	present, err := r.hasGatewayAPI(ctx)
 	if err != nil || !present {
@@ -145,11 +168,35 @@ func (r *ModelDeploymentReconciler) reconcileGatewayRoute(
 			return fmt.Errorf("applying Gateway backend Service %s: %w", desired.GetName(), applyErr)
 		}
 	}
-	route := gatewayRoute(md, weight)
+	route := gatewayRoute(md, weight, mirror)
+	if mirror != nil && weight == 0 {
+		return r.applyMirrorRoute(ctx, md, route)
+	}
 	if err := r.applyOwnedOptionalChild(ctx, md, route); err != nil {
 		return fmt.Errorf("applying HTTPRoute %s: %w", route.GetName(), err)
 	}
 	return nil
+}
+
+// Use strict field validation so an older CRD cannot silently prune percent and
+// turn a sample into a mirror of every request.
+func (r *ModelDeploymentReconciler) applyMirrorRoute(ctx context.Context, md *inferencev1alpha1.ModelDeployment,
+	route *unstructured.Unstructured,
+) error {
+	live, err := r.getRoutingObject(ctx, httpRouteGVK, route.GetNamespace(), route.GetName())
+	if err != nil {
+		return err
+	}
+	if live == nil || !metav1.IsControlledBy(live, md) {
+		return fmt.Errorf("the base HTTPRoute must exist and belong to the ModelDeployment before mirroring")
+	}
+	route.SetResourceVersion(live.GetResourceVersion())
+	body, err := json.Marshal(route)
+	if err != nil {
+		return err
+	}
+	return r.Patch(ctx, live, client.RawPatch(types.ApplyPatchType, body),
+		client.FieldOwner(naming.FieldManager), client.ForceOwnership, client.FieldValidation(metav1.FieldValidationStrict))
 }
 
 func (r *ModelDeploymentReconciler) hasGatewayAPI(ctx context.Context) (bool, error) {
@@ -172,7 +219,7 @@ func (r *ModelDeploymentReconciler) hasGatewayAPI(ctx context.Context) (bool, er
 // current-generation conditions. An accepted old weight is useful status,
 // while the desired weight needs its own acknowledgement to gate any analysis.
 func (r *ModelDeploymentReconciler) observeGatewayRoute(
-	ctx context.Context, md *inferencev1alpha1.ModelDeployment, weight int32,
+	ctx context.Context, md *inferencev1alpha1.ModelDeployment, weight int32, mirror *shadowMirror,
 ) (obs gatewayRouteObservation, err error) {
 	obs.Reason = "GatewayRoutePending"
 	obs.Message = "Waiting for the HTTPRoute"
@@ -199,7 +246,11 @@ func (r *ModelDeploymentReconciler) observeGatewayRoute(
 		obs.Message = "Waiting for the terminating HTTPRoute to be replaced"
 		return obs, nil
 	}
-	liveWeight, matches := gatewayRouteWeight(md, route)
+	liveWeight, matches := gatewayRouteWeight(md, route, nil)
+	if !matches && mirror != nil {
+		liveWeight, matches = gatewayRouteWeight(md, route, mirror)
+		obs.Mirror = matches
+	}
 	if !matches {
 		obs.Message = "Waiting for the configured HTTPRoute spec"
 		return obs, nil
@@ -213,7 +264,7 @@ func (r *ModelDeploymentReconciler) observeGatewayRoute(
 	}
 
 	parent := gatewayParentRef(md)
-	gateway, err := r.getRoutingObject(ctx, gatewayGVK, parent["namespace"].(string), parent["name"].(string))
+	gateway, err := r.getRoutingObject(ctx, gatewayGVK, parent["namespace"].(string), parent[gatewayFieldName].(string))
 	if err != nil {
 		return obs, err
 	}
@@ -233,6 +284,7 @@ func (r *ModelDeploymentReconciler) observeGatewayRoute(
 	controller, _, _ := unstructured.NestedString(class.Object, gatewayFieldSpec, "controllerName")
 	if message := routeParentAcknowledged(route, parent, controller); message != "" {
 		obs.Message = message
+		obs.MirrorRejected = obs.Mirror && routeParentRejected(route, parent, controller)
 		return obs, nil
 	}
 	config := md.Spec.Rollout.Canary.TrafficRouting.GatewayAPI
@@ -296,9 +348,9 @@ func (r *ModelDeploymentReconciler) getRoutingObject(
 	return obj, nil
 }
 
-func gatewayRouteWeight(md *inferencev1alpha1.ModelDeployment, route *unstructured.Unstructured) (int32, bool) {
+func gatewayRouteWeight(md *inferencev1alpha1.ModelDeployment, route *unstructured.Unstructured, mirror *shadowMirror) (int32, bool) {
 	rules := routingObjects(route.Object, gatewayFieldSpec, "rules")
-	if len(rules) != 1 {
+	if len(rules) == 0 {
 		return 0, false
 	}
 	backends := routingObjects(rules[0], "backendRefs")
@@ -311,7 +363,24 @@ func gatewayRouteWeight(md *inferencev1alpha1.ModelDeployment, route *unstructur
 	}
 	// Match the entire managed spec, including backends and matches, before
 	// trusting an acknowledgement for a route modified by another actor.
-	return int32(weight), reflect.DeepEqual(route.Object[gatewayFieldSpec], gatewayRoute(md, int32(weight)).Object[gatewayFieldSpec])
+	return int32(weight), reflect.DeepEqual(route.Object[gatewayFieldSpec], gatewayRoute(md, int32(weight), mirror).Object[gatewayFieldSpec])
+}
+
+func routeParentRejected(route *unstructured.Unstructured, parent map[string]any, controller string) bool {
+	for _, status := range routingObjects(route.Object, "status", "parents") {
+		ref, _, _ := unstructured.NestedMap(status, "parentRef")
+		if controller == "" || status["controllerName"] != controller || !routingParentMatches(ref, parent, route.GetNamespace()) {
+			continue
+		}
+		for _, condition := range routingObjects(status, "conditions") {
+			generation, _, _ := unstructured.NestedInt64(condition, "observedGeneration")
+			if generation == route.GetGeneration() && condition["status"] == "False" &&
+				(condition[gatewayFieldType] == "Accepted" || condition[gatewayFieldType] == "ResolvedRefs") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func routeParentAcknowledged(route *unstructured.Unstructured, parent map[string]any, controller string) string {
@@ -329,7 +398,7 @@ func routeParentAcknowledged(route *unstructured.Unstructured, parent map[string
 }
 
 func routingParentMatches(ref, want map[string]any, defaultNamespace string) bool {
-	if ref == nil || ref["port"] != nil {
+	if ref == nil || ref[gatewayFieldPort] != nil {
 		return false
 	}
 	// Controllers can omit defaulted ParentReference members in status.
@@ -348,12 +417,12 @@ func gatewayProgrammed(gateway *unstructured.Unstructured, section string, hosts
 
 	listenerStatuses := make(map[string]map[string]any)
 	for _, status := range routingObjects(gateway.Object, "status", "listeners") {
-		name, _, _ := unstructured.NestedString(status, "name")
+		name, _, _ := unstructured.NestedString(status, gatewayFieldName)
 		listenerStatuses[name] = status
 	}
 	matching := false
 	for _, listener := range routingObjects(gateway.Object, gatewayFieldSpec, "listeners") {
-		name, _, _ := unstructured.NestedString(listener, "name")
+		name, _, _ := unstructured.NestedString(listener, gatewayFieldName)
 		if (section != "" && section != name) || !listenerCanServeHTTP(listener, hosts) {
 			continue
 		}
@@ -395,7 +464,7 @@ func routingConditionsReady(status any, generation int64, object string, require
 		ready := false
 		for _, condition := range conditions {
 			actualGeneration, _, _ := unstructured.NestedInt64(condition, "observedGeneration")
-			if condition["type"] != conditionType || actualGeneration != generation || generation <= 0 {
+			if condition[gatewayFieldType] != conditionType || actualGeneration != generation || generation <= 0 {
 				continue
 			}
 			ready = condition["status"] == "True"
@@ -431,7 +500,7 @@ func (r *ModelDeploymentReconciler) removeGatewayRouting(
 	if err != nil || !gone {
 		return false, err
 	}
-	serviceGVK := corev1.SchemeGroupVersion.WithKind("Service")
+	serviceGVK := corev1.SchemeGroupVersion.WithKind(gatewayKindService)
 	primaryGone, err := r.deleteGatewayChild(ctx, md, serviceGVK, naming.PrimaryDeployment(md.Name))
 	if err != nil {
 		return false, err

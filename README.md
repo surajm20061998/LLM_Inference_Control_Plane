@@ -247,6 +247,23 @@ In a Kind run with Envoy Gateway 1.10.0, the same candidate pod served all three
 
 After an abort at 75%, the Gateway returned new traffic to the original primary and all six in-flight SSE responses finished. In a separate run, an injected candidate-only 5xx regression triggered automatic rollback and sent 0 of 64 recovery requests to the rejected candidate.
 
+### Shadow evaluation before live canary traffic
+
+An opt-in Gateway mirror samples eligible chat requests to a bounded evaluator while clients keep receiving the primary's answers. The evaluator calls the candidate engine directly and scores the response against a configured content rule. A passing result withdraws and drains the mirror before the normal canary ladder begins. [Configuration and Kind fixture](docs/shadow-evaluation.md)
+
+```mermaid
+flowchart LR
+    client[Chat client] --> gateway[Gateway]
+    gateway -->|Responds to clients| primary[Primary serving shim]
+    gateway -.->|Sampled request copies| evaluator[Shadow evaluator]
+    evaluator -->|Bounded replay| candidate[Candidate engine]
+    evaluator -->|Scoped aggregate score| prometheus[Prometheus]
+    prometheus --> controller[Rollout controller]
+    controller -->|Advance after score and drain| gateway
+```
+
+In Kind, Envoy mirrored **125 of 512 requests (24.4%)** at a 25% setting. All 512 clients received the expected primary answer. Prometheus counted 512 primary request starts and zero production starts on the candidate. With one evaluator slot, overload dropped 122 copies while client requests completed. [Captured run](docs/shadow-evaluation-evidence.json)
+
 The promotion test restarted the controller during an acknowledged capacity handoff. Its replacement finished promoting the candidate to four primary pods. All 384 model-list probes succeeded, and the 189 capacity samples peaked at five workload pods. [Weighted rollout runbook](docs/gateway-routing.md) · [Live Kind evidence](docs/gateway-routing-evidence.json)
 
 ### Output quality can block promotion
@@ -420,6 +437,7 @@ LLMCP is an early `v1alpha1` project. Its current boundary is explicit:
 | Model sources | OCI image, per-pod Hugging Face download, pinned Hub artifacts staged on a PVC, and read-only mounts from prepopulated filesystem PVCs. |
 | Service exposure | In-cluster `ClusterIP` or HTTP/HTTPS through an existing Gateway. The platform team manages listeners, certificates, and external access. |
 | Canary routing | Default replica-based distribution or independent request weights through Gateway API v1. The Gateway path has live Kind evidence with Envoy Gateway 1.10.0. |
+| Shadow evaluation | Optional Gateway sampling at zero live candidate weight, with bounded replay, separate quality evidence, and a drain before weighted traffic. |
 | Safety signals | Operational Prometheus checks, custom PromQL, and optional required quality scores from a controller-owned Job or an external evaluator. |
 | Metric identity | **Implemented:** built-in decisions, recording rules, alerts, and dashboards are isolated by namespace and ModelDeployment name. This is metric isolation, not an authorization or multi-tenant security boundary; custom PromQL must use the documented identity variables. |
 | Stream throughput | **Implemented:** content-chunk rate and explicit server-reported output-token rate with a configurable usage-sample floor. Missing usage is not estimated. Deprecated `output_tokens`/TPOT series retain their original chunk-based approximation for compatibility only. |
@@ -441,6 +459,7 @@ The researched implementation sequence is maintained in [`improvement_plan.md`](
 | [Secured Prometheus queries](docs/prometheus-auth.md) | How do I configure TLS, grant scoped Secret access, and rotate credentials? |
 | [Persistent Hub staging](docs/hub-cache.md) | How do I pin and reuse model weights across restarts and rollback? |
 | [Weighted rollout runbook](docs/gateway-routing.md) | How do I run the fixed-capacity Gateway canary and verify rollback? |
+| [Shadow evaluation runbook](docs/shadow-evaluation.md) | How do I sample traffic and score a candidate before it serves clients? |
 | [Candidate quality gates](docs/quality-gates.md) | How do I require a dataset-specific score and audit the decision? |
 | [Evaluator Jobs](docs/evaluation-jobs.md) | How do I run a pinned evaluator against a candidate before promotion? |
 | [Improvement execution status](docs/implementation-status.md) | Which researched changes are implemented and which release gates remain? |

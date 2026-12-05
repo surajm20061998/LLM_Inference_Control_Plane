@@ -252,6 +252,11 @@ type GatewayAPIRoutingSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=100
 	HandoffSurgeReplicas *int32 `json:"handoffSurgeReplicas,omitempty"`
+
+	// ShadowEvaluation adds a zero-weight evaluation stage before live canary traffic.
+	// Setting it opts in to copying eligible request bodies to a candidate evaluator.
+	// +optional
+	ShadowEvaluation *ShadowEvaluationSpec `json:"shadowEvaluation,omitempty"`
 }
 
 // GatewayReference identifies a Gateway in the same or an allowed namespace.
