@@ -322,7 +322,12 @@ func TestProxyNeverRecordsTTFTForNonStreaming(t *testing.T) {
 	defer engine.Close()
 
 	p, m := newTestProxy(t, engine.URL)
-	shim := httptest.NewServer(p.handler())
+	handler := p.handler()
+	handlerDone := make(chan struct{})
+	shim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerDone)
+		handler.ServeHTTP(w, r)
+	}))
 	defer shim.Close()
 
 	resp, err := http.Post(shim.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{}`))
@@ -331,6 +336,14 @@ func TestProxyNeverRecordsTTFTForNonStreaming(t *testing.T) {
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
+
+	// A flushed response can reach the client before the proxy's deferred
+	// metric recording runs. Wait for the handler to return before reading metrics.
+	select {
+	case <-handlerDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the proxy to record request metrics")
+	}
 
 	if got := histogramCount(t, m, llmcpmetrics.TTFTSeconds); got != 0 {
 		t.Fatalf("ttft observations = %d, want 0 for a non-streaming response", got)
