@@ -49,6 +49,8 @@ Use a message smaller than 2 KiB and include exactly the configured score names.
 
 `status.rolloutReports` records the Job name and UID, scored sample count, measured scores, gate decision, and observed outcome. The controller records the result before removing the evaluation Service and giving the finished Job a one-hour TTL. It reuses a persisted result for the same run, including after a controller restart or while waiting for manual approval. Each Job has one completion and a zero retry budget. The controller cancels superseded runs whose evidence can no longer authorize promotion. [Kubernetes Job TTL](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/)
 
+The evaluator can start while Kubernetes is still programming the new Service's endpoints. Allow a bounded readiness wait within the Job deadline before sending scored requests. The Kind evaluator retries its `/health` probe during that wait and sends each scored case once.
+
 ## Run the Kind fixture
 
 Use the [external evaluation runbook](quality-gates.md#reproduce-the-kind-test) to prepare a disposable Kind cluster with the current manager, Prometheus, CPU ticket classifier, and placeholder model. Set `quality_cluster=llmcp-evaluation-check` before creating the cluster and stop before running `quality-gate.sh`. Then build and load the evaluator.
@@ -73,3 +75,5 @@ EVALUATION_TEST_CONTEXT="kind-$quality_cluster" EVALUATION_TEST_IMAGE="$evaluato
 ```
 
 The script watches the passing Job through a manager restart, compares the candidate shim's request count with ordinary client calls, approves the passing candidate, and then verifies rollback from a second candidate that returns incorrect classifications with HTTP 200. Use the runbook's cleanup commands after saving the evidence. [Captured Kind reports and Job identities](evaluation-jobs-evidence.json)
+
+Use the multi-node Kind fixture to exercise the alternative dataset source. It mounts a prepopulated NFS-backed claim at `/dataset` and verifies that the passing Job permits promotion. [Shared storage acceptance](shared-storage.md)

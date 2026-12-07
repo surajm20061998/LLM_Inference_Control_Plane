@@ -8,19 +8,19 @@ The original audit baseline is `69c8e35`. Work resumed on 2026-09-06 after usage
 | PR-01 ServiceMonitor errors | Implemented; full unit/envtest suite passed | Live apply-failure fixture remains part of the isolated cluster evidence |
 | PR-02 resource metric identity | Producer, every built-in consumer, schema handshake, rules and dashboards implemented; suite 07 authored and linted | Live two-resource Prometheus isolation run and capture |
 | PR-03 replica rung readiness | Proportional routing, whole-generation readiness, fresh rung windows and insufficient-capacity hold implemented; suite 08 authored and linted | Live 25/50/75 ladder run and capture |
-| PR-04 revision/configuration safety | Versioned workload payload, legacy decoder/adoption, active-rollout hold, effective defaults and reserved settings implemented | Migration passes envtest; a packaged old-controller-to-new-controller Kind run remains |
-| PR-05 stream telemetry | Usage-aware tokens, chunk/inter-chunk telemetry and bounded SSE parsing implemented | Live dashboard capture |
+| PR-04 revision/configuration safety | Versioned workload payload, legacy decoder/adoption, active-rollout hold, effective defaults and reserved settings implemented. An installed Kind upgrade preserved legacy history and recovered serving after an explicit abort. [Upgrade rehearsal](kind-upgrade.md) | — |
+| PR-05 stream telemetry | Usage-aware tokens, chunk/inter-chunk telemetry and bounded SSE parsing implemented. The [CPU user manual](user-manual.md#grafana-inference-slo-example) captures live Grafana SLOs, Prometheus targets, and the llama.cpp Web UI on Kind. | — |
 | PR-06 monitoring resync | Periodic discovery and owned-resource repair implemented; guarded suite 09 and its dedicated CI job are authored and linted | First live late-install/drift CI run |
 | PR-07 exposure and customer evidence | Display-only observed request share, a genuine local request capture, grounded README diagrams and Mermaid CI gate implemented | Prometheus dashboard captures and full live R1 Chainsaw evidence |
 | PR-08 Prometheus authentication and TLS | Implemented Secret-backed bearer and basic auth, custom CA trust, and mutual TLS for both query paths. Kind verified scoped Secret access, an HTTP 401 hold, and password and client certificate rotation without restarting the manager | — |
-| PR-09 request-level canary weighting | Gateway API v1 routing, fixed candidate capacity, acknowledged traffic shifts and persisted capacity handoffs. Live Kind passed the 25/50/75 ladder, streamed abort, scoped 5xx rollback, and promotion through a manager restart | Cross-namespace listener policy, quota exhaustion, and recovery from other handoff stages |
-| PR-10 PVC model delivery | Prepopulated read-only files and directories render through the shared delivery code. Real llama.cpp served from a filesystem PVC on single-node Kind | Multi-node shared-storage and rollout acceptance |
-| PR-11 persistent Hugging Face staging | Two Qwen pods shared a single pinned download in Kind. Both replacement pods served from the PVC with Hub egress blocked, and an uncached update rolled back to the existing artifact | Multi-node shared-filesystem acceptance |
+| PR-09 request-level canary weighting | Gateway API v1 routing, fixed candidate capacity, acknowledged traffic shifts and persisted capacity handoffs. Live Kind passed the 25/50/75 ladder, streamed abort, scoped 5xx rollback, listener policy, quota exhaustion and manager restarts during both promotion handoff stages. [Gateway runbook](gateway-routing.md) | — |
+| PR-10 PVC model delivery | Prepopulated read-only files and directories render through the shared delivery code. Real llama.cpp streamed from one NFS-backed claim on two Kind workers, and writes failed on both. [Shared storage rehearsal](shared-storage.md) | Validate the deployment's storage class before a pilot |
+| PR-11 persistent Hugging Face staging | Kind verified rollback to a cached artifact and, across two workers, one publication and reuse by both replacement pods with the Hub client offline. [Shared storage rehearsal](shared-storage.md) | Validate the deployment's storage class before a pilot |
 | PR-12 pod placement and runtime | Placement and scratch volumes are revisioned. Upgraded llama.cpp served on the selected node with scratch mounts in Kind. CI passed for `2833827` | Real NVIDIA scheduling and image runtime acceptance |
 | PR-13a per-revision engine rendering | Primary and candidate each resolve their own profile from saved workload data. Mixed-engine abort after reconciler restart passes envtest with a test profile | Actual vLLM and SGLang profiles and GPU acceptance |
 | PR-13b–c GPU engine candidates | Unregistered vLLM and SGLang adapters render the pinned images through the controller pod builder. Both have an executable runtime probe | Run the probe on trusted GPU hardware, then complete API registration and rollout acceptance |
 | PR-14a candidate quality gate and reports | Required external Prometheus evidence is scoped to the candidate revision, evaluation run, dataset, and evaluator. Live Kind verified the HTTP-200 quality rejection and stable recovery | — |
-| PR-14b controller-owned evaluator Jobs | Kind verified promotion after a passing Job and controller restart, rollback after a failed score, and isolation from shim counters. Runtime tests cover result validation, deadline handling, and supersession | Live evaluator storage fixture using a PVC |
+| PR-14b controller-owned evaluator Jobs | Kind verified promotion after a passing Job and controller restart, rollback after a failed score, and isolation from shim counters. A passing Job also read its dataset from an NFS-backed PVC and allowed promotion. [Shared storage rehearsal](shared-storage.md#read-the-results) | — |
 | PR-15 sampled shadow evaluation | Implemented a zero-weight Gateway mirror with bounded evaluator replay. Kind verified sampled traffic, exact primary request accounting, overload, expiry, abort, and both quality outcomes | — |
 | PR-16 scale-to-zero | Opt-in native activator and controller-owned replica lifecycle. Kind covered cold SSE, bounded admission, stale demand, restart recovery, and the Gateway rollout floor | — |
 
@@ -29,6 +29,16 @@ a real Gateway verifies routing, streaming and controller behavior. Accelerator
 and shared-storage support have their own acceptance runs. Kustomize manages the
 installer-owned dashboard ConfigMaps. Per-ModelDeployment reconciliation repairs
 the resources that the ModelDeployment owns.
+
+## 2026-12-07 multi-node shared storage evidence
+
+Two Kind workers streamed real Qwen3 output from the same read-only GGUF claim and both rejected a write. A separate cache claim had one Hub publication and two cache hits after replacing both Pods with the Hub client offline. All six streams completed. The evaluator mounted its dataset claim read-only, scored four of four cases correctly and allowed the candidate to become primary. The fixture uses static NFSv4.1 `ReadWriteMany` volumes. [Shared storage rehearsal](shared-storage.md) · [Captured results](kind-acceptance-evidence.json)
+
+`make verify` passed. The unchanged basic-serving and rolling-update rollback Chainsaw suites passed on Kind. The shim's streaming and TTFT regressions passed 20 repetitions each.
+
+## 2026-12-06 Kind upgrade and Gateway failures
+
+The installed upgrade from `69c8e35` to `f02de01` retained three unversioned revisions, held an active canary at 25%, and recovered serving after an explicit abort. Envoy denied a cross-namespace route until the listener selector matched. The controller held its acknowledged 25% route when a four-Pod quota denied surge and completed promotion after raising the quota and replacing the manager during `PromoteToPrimary`. All 414 model-list probes succeeded and all 64 final HTTP/2 samples went to primary. [Upgrade rehearsal](kind-upgrade.md) · [Gateway failures](gateway-routing.md#rehearse-listener-and-handoff-failures) · [Captured results](kind-acceptance-evidence.json)
 
 ## 2026-12-04 Gateway canary evidence
 

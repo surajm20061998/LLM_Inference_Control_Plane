@@ -74,7 +74,25 @@ This test approves a healthy candidate after the 25% rung and restarts the manag
 
 The local run used Kubernetes 1.35.8, Envoy Gateway 1.10.0, Gateway API 1.6.1, and kube-prometheus-stack 88.6.2. The evidence records image digests, Pod identities, and the measured traffic and rollback outcomes. [Captured run](gateway-routing-evidence.json) · [Envoy compatibility matrix](https://gateway.envoyproxy.io/news/releases/matrix/)
 
-After inspecting the evidence, remove the dedicated cluster and registry.
+## Rehearse listener and handoff failures
+
+With the same Kind development images, Prometheus, and pinned Envoy Gateway, run the failure fixture. It can use the disposable `kind-llmcp` demo cluster or a dedicated `kind-llmcp-gateway-*` context. It creates its own listener and workload namespaces and restarts the controller Deployment once, so run it when the demo cluster can tolerate a controller restart.
+
+```bash
+GATEWAY_TEST_CONTEXT=kind-llmcp \
+  GATEWAY_TEST_EVIDENCE="$(mktemp -d)" \
+  bash hack/verify/gateway-routing.sh --failure-paths
+```
+
+- The listener in `llmcp-gateway-listeners` rejects the route from `llmcp-gateway-failures` with `NotAllowedByListeners`. The ModelDeployment reports `TrafficRoutingReady=False`. Labeling the workload namespace satisfies the listener selector and the Gateway serves the model.
+- A four-Pod quota blocks the extra candidate Pod during promotion. The fixture checks the ReplicaSet's quota denial and verifies that the Gateway continues to serve at the last acknowledged 25% weight. Raising the quota to five allows the handoff to proceed.
+- When the new primary receives traffic in `PromoteToPrimary`, the fixture replaces the manager Pod and verifies that the handoff completes, four promoted replicas are ready, and the candidate Deployment is removed. Model-list probes run throughout promotion, and the final route sends all sampled requests to primary.
+
+The script removes the fixture namespaces and GatewayClass and writes `failure-paths-summary.json` to the evidence directory.
+
+On December 6, 2026, Kind held the 25% route at the four-Pod quota and resumed after the quota increased to five. A replacement manager completed the handoff after restarting at `PromoteToPrimary`. All 414 model-list probes succeeded, peak capacity stayed at five Pods, and all 64 final HTTP/2 requests went to primary. [Captured results](kind-acceptance-evidence.json)
+
+If you created a dedicated cluster above, remove it and its registry after inspecting the evidence.
 
 ```bash
 kind delete cluster --name "$gateway_cluster" --kubeconfig "$KUBECONFIG"

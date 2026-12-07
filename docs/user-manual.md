@@ -113,8 +113,8 @@ Start one port-forward per terminal. Export the same `KUBECONFIG` in both termin
 
 | Command | Open | What to do |
 | --- | --- | --- |
-| `make grafana` | [Grafana on localhost:3000](http://localhost:3000) | Sign in with `admin` / `admin` for this local stack. Open a dashboard from the list below. |
-| `make prometheus` | [Prometheus on localhost:9091](http://localhost:9091) | Run PromQL or open **Status → Targets** to check scrape health. |
+| `make grafana` | [Grafana on localhost:3000](http://localhost:3000) | Sign in with `admin` / `admin` for this local stack. If Grafana prompts for a new password, **Skip** continues the disposable demo. Open **Dashboards → LLM Inference**. |
+| `make prometheus` | [Prometheus on localhost:9091](http://localhost:9091) | Run PromQL or open **Status → Target health** to check scrape health. |
 
 The credentials are for the local demo. Both forwards bind locally by default. To use different host ports, run the corresponding `kubectl` forward directly. [Monitoring values](../hack/values/kube-prometheus-stack.yaml)
 
@@ -130,7 +130,19 @@ kubectl -n monitoring port-forward svc/kps-kube-prometheus-stack-prometheus 1909
 | **LLMCP — Canary** | Traffic weights, primary versus candidate behavior, and rollout events. |
 | **LLMCP — Inference SLO** | TTFT, availability objectives, burn rates, and no-traffic signals for configured SLOs. |
 
-Choose the matching namespace and ModelDeployment on workload dashboards. Send streaming requests and wait for a scrape. The `qwen3-canary` sample enables a `PrometheusRule` for the panels that use workload SLOs. [Dashboard definitions](../internal/observability/dashboards) · [SLO runbook](slo.md)
+Choose the matching namespace and ModelDeployment on workload dashboards. The starter and Qwen3 samples both get a `PrometheusRule` with default SLOs. For the rate query below, wait for the shim target to be **Up**, send several streaming requests, and allow at least two scrapes within the query window. Local scrapes run every 15 seconds by default. [Dashboard definitions](../internal/observability/dashboards) · [SLO runbook](slo.md)
+
+### Grafana Inference SLO example
+
+![Live Grafana Inference SLO dashboard for llmcp-demo/qwen3, with 100 percent availability and a red time-to-first-token SLI](assets/kind-grafana-slo.jpg)
+
+This Kind run shows why the dashboard tracks availability and time to first token (TTFT) separately. Requests succeeded, while some streams missed the configured TTFT threshold.
+
+### Prometheus target health example
+
+![Live Prometheus target health filtered to qwen3, with three of three targets up in each of the two scrape pools](assets/kind-prometheus-targets.jpg)
+
+Filter by `qwen3` under **Status → Target health**. Each serving replica contributes a shim target on port `9090` and a native llama.cpp target on port `8000`. Both pools report `3 / 3 up` for this sample.
 
 In Prometheus, query admitted requests per second by variant. Change both labels for your workload.
 
@@ -160,15 +172,19 @@ kubectl -n llmcp-demo wait md/qwen3 --for=condition=Ready --timeout=5m
 kubectl -n llmcp-demo port-forward svc/qwen3 18081:8080
 ```
 
-With the forward running, open [llama.cpp chat on localhost:18081](http://localhost:18081/) and send a prompt. The default engine image includes the llama.cpp Web UI, served through the inference shim. With a custom engine image, Web UI availability depends on the build and flags. [Pinned llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/b10731/tools/server/README.md)
+With the forward running, open [llama.cpp chat on localhost:18081](http://localhost:18081/). Enter `What is 2 + 2? Answer with just the number. /no_think` and click **Send**. Expect a reply of `4`. The default engine image includes the llama.cpp Web UI, served through the inference shim. With a custom engine image, Web UI availability depends on the build and flags. [Pinned llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/b10731/tools/server/README.md)
+
+![Live llama.cpp Web UI showing Qwen3 0.6B replying with 4 to the manual’s arithmetic prompt](assets/kind-llamacpp-chat.jpg)
 
 For the same model over the API, use the `qwen3-0.6b` alias.
 
 ```bash
 curl -fsSN http://127.0.0.1:18081/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"qwen3-0.6b","stream":true,"max_tokens":128,"messages":[{"role":"user","content":"Explain how an inference canary works in two sentences."}]}'
+  -d '{"model":"qwen3-0.6b","stream":true,"max_tokens":128,"messages":[{"role":"user","content":"List the numbers from 1 through 10, separated by commas. /no_think"}]}'
 ```
+
+Look for answer text in the `delta.content` events and `data: [DONE]` at the end. `/no_think` tells this Qwen3 sample to skip extended reasoning, which can otherwise consume the smoke test's output budget before the answer begins.
 
 ### Bring your own model
 
@@ -286,9 +302,12 @@ Use the dedicated clusters and prerequisites in each runbook before running the 
 | Low-traffic internal assistant | `python3 hack/verify/assistant-demo.py --context "$demo_context" --namespace "$demo_namespace" --pairs 5 --output "$demo_dir/results.json"` | Cold and warm streaming requests, idle shutdown, and recorded timings. [Assistant demo](demo-internal-assistant.md) |
 | CPU canary with one candidate Pod | `python3 hack/verify/cpu-canary-demo.py --context "$demo_context" --output "$demo_dir/results.json"` | Real llama.cpp 25/50/75 request weighting and automatic rollback after a candidate regression. [CPU canary demo](demo-cpu-canary.md) |
 | Gateway rollback and promotion | `bash hack/verify/gateway-routing.sh` and `bash hack/verify/gateway-routing.sh --promotion` | Weighted HTTP/1.1 and HTTP/2 traffic, automatic rollback, and a controller restart during promotion. [Gateway runbook](gateway-routing.md#reproduce-the-kind-run) |
+| Gateway listener and handoff failures | `bash hack/verify/gateway-routing.sh --failure-paths` | Cross-namespace listener denial and recovery, Pod quota exhaustion, and a restart during the handoff back to primary. [Gateway failure rehearsal](gateway-routing.md#rehearse-listener-and-handoff-failures) |
+| Installed controller upgrade | `bash hack/verify/kind-upgrade.sh` | Upgrade with existing revisions and an active canary, then recover to the last good revision. [Kind upgrade rehearsal](kind-upgrade.md) |
 | Operational regression | `make e2e-chainsaw SUITE=04-canary-rollback` | A deterministic slow candidate triggers rollback with Prometheus evidence. This fixture needs the development images, monitoring, and `make loadgen-image`. [Guided demo](demo.md) |
 | Candidate quality gate | `bash hack/verify/quality-gate.sh` | A candidate can return HTTP success and still fail the required dataset score. [Quality runbook](quality-gates.md#reproduce-the-kind-test) |
 | Controller-owned evaluation | `bash hack/verify/evaluation-jobs.sh` | A pinned evaluator Job scores a candidate before promotion. [Evaluator Jobs runbook](evaluation-jobs.md#run-the-kind-fixture) |
+| Shared model and evaluator storage | `bash hack/verify/shared-storage.sh` | Two Kind workers mount a shared model and Hub cache, and an evaluator reads its dataset from a PVC. [Shared storage rehearsal](shared-storage.md) |
 | Shadow evaluation | `bash hack/verify/shadow-evaluation.sh` | Opt-in Gateway mirroring at zero live candidate weight, with separate evaluation evidence. [Shadow runbook](shadow-evaluation.md#reproduce-the-kind-check) |
 | Request activation | `make e2e-scale-zero` and `bash hack/verify/activation-gateway.sh` | Bounded cold requests and scale-to-zero through the Service and Gateway. [Activation runbook](activation.md#reproduce-the-kind-checks) |
 
@@ -323,7 +342,8 @@ kubectl -n "$NS" logs "deploy/$MD-primary" -c model-init --tail=100
 | Pod is `Pending` | `kubectl describe pod` shows scheduler events. Check CPU, memory, placement constraints, and PVC binding. |
 | `ImagePullBackOff` | Check the failing image in Pod events. For real Qwen3 on local Kind, `make model-image-real` publishes the model tag the sample expects. |
 | Model never becomes ready | Check init and engine logs for paths, access, load failures, and startup timeouts. On the shim serving port, `/llmcp/livez` checks the listener and `/llmcp/healthz` checks engine health. |
-| Grafana shows empty graphs | Check Prometheus Targets, `MetricsRegistered`, and `kubectl -n "$NS" get servicemonitor`. Choose the matching workload and a time range with traffic. Check `PrometheusRule` and SLO configuration for burn-rate panels. |
+| Grafana shows empty graphs | Check Prometheus **Target health**, `MetricsRegistered`, and `kubectl -n "$NS" get servicemonitor`. Choose the matching workload and a time range with traffic. Check `PrometheusRule` and SLO configuration for burn-rate panels. |
+| Grafana closes the forward while opening Dashboards | Check `kubectl -n monitoring describe pod -l app.kubernetes.io/name=grafana` for `OOMKilled`. Run `make monitoring-install` from the current checkout to apply the local 768 MiB limit, then restart `make grafana`. |
 | Canary stays on one rung | Check `.status.canary`, request volume, and `TrafficRoutingReady` for Gateway mode. Allow time for warm-up, evidence windows, and any required approval or evaluation. |
 | Forward stops after a Pod replacement | Restart the forward so `kubectl` can select an available Pod. |
 | Cold request returns 429 or 503 | Check `.status.activation`, activator logs, and queue limits. The activator returns 429 for a full cold queue and 503 when a cold request reaches its deadline. |

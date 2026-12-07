@@ -4,8 +4,24 @@ import json
 import os
 from pathlib import Path
 import time
+from urllib.error import URLError
+from urllib.request import urlopen
 
 from fixture import score_case
+
+
+def wait_for_candidate(endpoint):
+    # The Job and Service are created together. Give discovery and endpoint
+    # programming time to settle before submitting any scored requests.
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            with urlopen(f"{endpoint}/health", timeout=1):
+                return
+        except (URLError, TimeoutError) as error:
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"Candidate Service did not become reachable: {error}") from error
+            time.sleep(0.25)
 
 
 def main():
@@ -22,6 +38,7 @@ def main():
     if delay_path.is_file():
         time.sleep(float(delay_path.read_text()))
 
+    wait_for_candidate(endpoint)
     cases = [score_case(endpoint, case) for case in dataset]
     correct = sum(case["correct"] for case in cases)
     result = {

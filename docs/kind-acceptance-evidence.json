@@ -1,0 +1,61 @@
+{
+  "kubernetesVersion": "v1.35.8",
+  "controllerSource": "f02de01",
+  "upgrade": {
+    "date": "2026-12-06",
+    "legacyControllerSource": "69c8e35835ea5e00fdeccfbffef832362529c5ea",
+    "unversionedRevisionsPreserved": 3,
+    "heldCanaryWeight": 25,
+    "holdReason": "MetricsScopePending",
+    "podTemplatesAndWarmupPreserved": true,
+    "rejectedRevision": "6d79886647",
+    "restoredRevision": "7477cdd674",
+    "successfulStreamsBeforeAndAfter": 3
+  },
+  "gatewayFailures": {
+    "date": "2026-12-06",
+    "envoyGatewayVersion": "1.10.0",
+    "listenerDenialReason": "NotAllowedByListeners",
+    "admittedAfterNamespaceLabel": true,
+    "quotaBefore": 4,
+    "quotaAfter": 5,
+    "acknowledgedWeightDuringQuotaDenial": 25,
+    "restartStage": "PromoteToPrimary",
+    "canaryWeightWhenRestartTriggered": 75,
+    "sameManagerImageAfterRestart": true,
+    "peakPods": 5,
+    "readyPrimaryReplicas": 4,
+    "successfulModelListProbes": 414,
+    "finalHTTP2Requests": 64,
+    "finalCandidateRequests": 0
+  },
+  "sharedStorage": {
+    "date": "2026-12-07",
+    "filesystem": "NFSv4.1",
+    "workers": [
+      "llmcp-worker",
+      "llmcp-worker2"
+    ],
+    "claims": [
+      "cache",
+      "dataset",
+      "weights"
+    ],
+    "accessMode": "ReadWriteMany",
+    "llamaCppImage": "ghcr.io/ggml-org/llama.cpp:server-b10731",
+    "readOnlyWriteRejections": 2,
+    "hubRevision": "50968a4468ef4233ed78cd7c3de230dd1d61a56b",
+    "cachePublications": 1,
+    "replacementCacheHitsWithHubClientOffline": 2,
+    "successfulStreams": 6,
+    "evaluator": {
+      "datasetClaim": "dataset",
+      "datasetMount": "/dataset",
+      "readOnly": true,
+      "correctOutputs": 4,
+      "successfulHTTPResponses": 4,
+      "outcome": "Promoted",
+      "promotedRevision": "5bf5f6778d"
+    }
+  }
+}

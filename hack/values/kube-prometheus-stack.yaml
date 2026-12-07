@@ -86,7 +86,8 @@ grafana:
       cpu: 50m
       memory: 128Mi
     limits:
-      memory: 384Mi
+      # Opening Dashboards can build search indexes and exceed 384 MiB.
+      memory: 768Mi
 
   persistence:
     enabled: false

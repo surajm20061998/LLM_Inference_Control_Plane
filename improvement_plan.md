@@ -1064,3 +1064,11 @@ Select one explicit support row per engine and source at release. Include prereq
 | 3 | Persistent model staging (PR-11) | Download and verify a pinned artifact once, then restart a serving pod with Hub egress disabled. Verify that an aborted update can recover the previous artifact. KServe ModelCars are a separate reference for OCI artifacts that avoid copying weights into another volume. [KServe ModelCar](https://kserve.github.io/website/docs/model-serving/storage/providers/oci) |
 
 Prometheus authentication and TLS (PR-08) can run independently when the target deployment needs a secured metrics backend. After weighted routing and the GPU baselines are proven, prototype a Gateway API Inference Extension `InferencePool` per revision so an endpoint picker can choose pods using queue or cache signals within each revision. Keep rollout weights at the route layer. Measure whether endpoint picking improves time to first token under identical load and preserves the requested exposure split. [Inference Extension](https://gateway-api-inference-extension.sigs.k8s.io/) · [llm-d router architecture](https://llm-d.ai/docs/architecture#1-router)
+
+## 21. Future sprint backlog
+
+| Work item | Acceptance evidence |
+|---|---|
+| Operational walkthrough | Force a monitoring apply failure, confirm the condition and recovery, and capture alert behavior and the timeline of a cold request followed by a warm one. |
+| CPU-only customer pilot | Agree on one endpoint, operational ownership, and a qualified storage and Gateway setup. Use customer-labeled prompts and representative traffic to set answer-quality and serving targets. |
+| GPU engine release | Run the pinned vLLM and SGLang probes on NVIDIA hardware. Complete API registration and verify healthy mixed-engine promotion, rollback, and offline artifact reuse on each supported combination. [GPU runbook](docs/gpu-runtime.md) |

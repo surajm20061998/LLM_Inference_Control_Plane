@@ -5,14 +5,20 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 mode=${1:-}
-if [[ "$mode" != "" && "$mode" != "--promotion" ]] || [[ $# -gt 1 ]]; then
-  printf 'Usage: bash hack/verify/gateway-routing.sh [--promotion]\n' >&2
+if [[ "$mode" != "" && "$mode" != "--promotion" && "$mode" != "--failure-paths" ]] || [[ $# -gt 1 ]]; then
+  printf 'Usage: bash hack/verify/gateway-routing.sh [--promotion|--failure-paths]\n' >&2
   exit 2
 fi
 
 context=${GATEWAY_TEST_CONTEXT:?set GATEWAY_TEST_CONTEXT to a dedicated kind-llmcp-gateway-* context}
 case "$context" in
   kind-llmcp-gateway-*) ;;
+  kind-llmcp)
+    [[ "$mode" == "--failure-paths" ]] || {
+      printf 'Use a dedicated kind-llmcp-gateway-* context\n' >&2
+      exit 1
+    }
+    ;;
   *) printf 'Use a dedicated kind-llmcp-gateway-* context\n' >&2; exit 1 ;;
 esac
 kube=(kubectl --context "$context")
@@ -22,18 +28,27 @@ kube=(kubectl --context "$context")
 curl --version | grep -qw HTTP2
 
 namespace=llmcp-gateway-check
+gateway_namespace=$namespace
+gateway_class=llmcp-gateway-check
+if [[ "$mode" == "--failure-paths" ]]; then
+  namespace=llmcp-gateway-failures
+  gateway_namespace=llmcp-gateway-listeners
+  gateway_class=llmcp-gateway-failures
+fi
 gateway=weighted-gateway
 model=weighted-model
 hostname=weighted-model.example.test
-selector="gateway.envoyproxy.io/owning-gateway-namespace=$namespace,gateway.envoyproxy.io/owning-gateway-name=$gateway"
+selector="gateway.envoyproxy.io/owning-gateway-namespace=$gateway_namespace,gateway.envoyproxy.io/owning-gateway-name=$gateway"
 controller_ns=envoy-gateway-system
 evidence=${GATEWAY_TEST_EVIDENCE:-$(mktemp -d)}
 mkdir -p "$evidence"
 scratch=$(mktemp -d)
 fixture=("${kube[@]}" -n "$namespace")
+listener=("${kube[@]}" -n "$gateway_namespace")
 workers=()
 forward=
 namespace_created=false
+listener_namespace_created=false
 class_created=false
 
 cleanup() {
@@ -49,13 +64,16 @@ cleanup() {
   fi
   if [[ "$namespace_created" == true ]]; then
     if (( status != 0 )); then
-      "${fixture[@]}" get modeldeployment,httproute,gateway,deployment,pod -o yaml >"$evidence/failure.yaml" || true
+      "${fixture[@]}" get modeldeployment,httproute,gateway,deployment,pod,resourcequota -o yaml >"$evidence/failure.yaml" || true
       "${fixture[@]}" get events --sort-by=.lastTimestamp >"$evidence/events.txt" || true
     fi
     "${kube[@]}" delete namespace "$namespace" --wait=false >&2 || true
   fi
+  if [[ "$listener_namespace_created" == true ]]; then
+    "${kube[@]}" delete namespace "$gateway_namespace" --wait=false >&2 || true
+  fi
   if [[ "$class_created" == true ]]; then
-    "${kube[@]}" delete gatewayclass llmcp-gateway-check --wait=false >&2 || true
+    "${kube[@]}" delete gatewayclass "$gateway_class" --wait=false >&2 || true
   fi
   rm -f "$scratch"/tls.crt "$scratch"/tls.key "$scratch"/port-forward
   rmdir "$scratch"
@@ -79,19 +97,23 @@ wait_for() {
 
 "${kube[@]}" create namespace "$namespace"
 namespace_created=true
+if [[ "$gateway_namespace" != "$namespace" ]]; then
+  "${kube[@]}" create namespace "$gateway_namespace"
+  listener_namespace_created=true
+fi
 openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -subj "/CN=$hostname" \
   -addext "subjectAltName=DNS:$hostname" -keyout "$scratch/tls.key" -out "$scratch/tls.crt"
-"${fixture[@]}" create secret tls test-tls --cert="$scratch/tls.crt" --key="$scratch/tls.key"
-"${kube[@]}" create -f - <<'YAML'
+"${listener[@]}" create secret tls test-tls --cert="$scratch/tls.crt" --key="$scratch/tls.key"
+"${kube[@]}" create -f - <<YAML
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
 metadata:
-  name: llmcp-gateway-check
+  name: $gateway_class
 spec:
   controllerName: gateway.envoyproxy.io/gatewayclass-controller
 YAML
 class_created=true
-"${fixture[@]}" apply -f - <<'YAML'
+"${listener[@]}" apply -f - <<YAML
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyProxy
 metadata:
@@ -108,7 +130,7 @@ kind: Gateway
 metadata:
   name: weighted-gateway
 spec:
-  gatewayClassName: llmcp-gateway-check
+  gatewayClassName: $gateway_class
   infrastructure:
     parametersRef:
       group: gateway.envoyproxy.io
@@ -124,8 +146,50 @@ spec:
         certificateRefs:
           - name: test-tls
 YAML
-"${fixture[@]}" apply -f test/gateway/weighted-model.yaml
-"${fixture[@]}" wait "gateway/$gateway" --for=condition=Programmed --timeout=2m
+if [[ "$mode" == "--failure-paths" ]]; then
+  "${listener[@]}" patch "gateway/$gateway" --type=json -p '[
+    {"op":"add","path":"/spec/listeners/0/allowedRoutes","value":{
+      "namespaces":{"from":"Selector","selector":{"matchLabels":{"llmcp.io/gateway-acceptance":"enabled"}}}
+    }}
+  ]'
+  "${fixture[@]}" create --dry-run=client -f test/gateway/weighted-model.yaml -o json |
+    jq --arg namespace "$gateway_namespace" '
+      .spec.rollout.canary.trafficRouting.gatewayAPI.gatewayRef.namespace = $namespace
+    ' | "${fixture[@]}" apply -f -
+
+  namespace_denied() {
+    "${fixture[@]}" get "httproute/$model" -o json |
+      jq -ce --arg namespace "$gateway_namespace" '
+        .metadata.generation as $generation
+        | .status.parents[]?
+        | select(.parentRef.namespace == $namespace and .parentRef.sectionName == "https")
+        | select(any(.conditions[]; .type == "Accepted" and .status == "False"
+          and .reason == "NotAllowedByListeners" and .observedGeneration == $generation))
+      ' >"$evidence/listener-denied.json" &&
+      "${fixture[@]}" get "modeldeployment/$model" -o json |
+        jq -e '.status.conditions[]? | select(.type == "TrafficRoutingReady" and .status == "False")' \
+          >"$evidence/routing-denied.json"
+  }
+  wait_for 'Envoy to deny the unlabeled namespace' namespace_denied
+  "${kube[@]}" label namespace "$namespace" llmcp.io/gateway-acceptance=enabled
+
+  namespace_admitted() {
+    "${fixture[@]}" get "httproute/$model" -o json |
+      jq -ce --arg namespace "$gateway_namespace" '
+        .metadata.generation as $generation
+        | .status.parents[]?
+        | select(.parentRef.namespace == $namespace and .parentRef.sectionName == "https")
+        | .conditions as $conditions
+        | select(all(["Accepted", "ResolvedRefs"][]; . as $type
+          | any($conditions[]; .type == $type and .status == "True"
+            and .observedGeneration == $generation)))
+      ' >"$evidence/listener-admitted.json"
+  }
+  wait_for 'Envoy to admit the labeled namespace' namespace_admitted
+else
+  "${fixture[@]}" apply -f test/gateway/weighted-model.yaml
+fi
+"${listener[@]}" wait "gateway/$gateway" --for=condition=Programmed --timeout=2m
 envoy_service=$("${kube[@]}" -n "$controller_ns" get service -l "$selector" -o json |
   jq -er '.items | select(length == 1) | .[0].metadata.name')
 "${kube[@]}" -n "$controller_ns" port-forward --address 127.0.0.1 \
@@ -224,7 +288,7 @@ sample_protocol() {
   ' "$access" | tee -a "$evidence/traffic.jsonl"
 }
 
-if [[ "$mode" == "--promotion" ]]; then
+if [[ "$mode" == "--promotion" || "$mode" == "--failure-paths" ]]; then
   "${fixture[@]}" patch "modeldeployment/$model" --type=merge -p \
     '{"spec":{"rollout":{"canary":{"stepWeights":[25]}}}}'
   set_candidate 0
@@ -260,15 +324,47 @@ if [[ "$mode" == "--promotion" ]]; then
   promotion_capacity &
   capacity_pid=$!
   workers+=("$health_pid" "$capacity_pid")
+  if [[ "$mode" == "--failure-paths" ]]; then
+    "${fixture[@]}" create quota handoff --hard=pods=4
+    "${fixture[@]}" wait resourcequota/handoff --for=jsonpath='{.status.used.pods}'=4 --timeout=60s
+  fi
   "${fixture[@]}" annotate "modeldeployment/$model" llmcp.io/promote=true --overwrite
+
+  restart_stage=PromoteToCandidate
+  if [[ "$mode" == "--failure-paths" ]]; then
+    quota_failed_create() {
+      "${fixture[@]}" get events -o json |
+        jq -ce '.items | map(select(.reason == "FailedCreate" and .involvedObject.kind == "ReplicaSet"
+          and (.message | contains("exceeded quota: handoff")))) | select(length > 0) | .[0].message' \
+          >"$evidence/quota-rejection.json"
+    }
+    quota_held() {
+      "${fixture[@]}" get "modeldeployment/$model" -o json |
+        jq -ce --arg revision "$stable_revision" '
+          .status | select(.lastGoodRevision == $revision and .canary.currentWeight == 25
+            and .canary.readyReplicas == 1)
+          | .canary.gateway | select(.stage == "PromoteToCandidate" and .weight == 25
+            and .routeReady and .primaryReadyReplicas == 3 and .canaryReplicas == 2
+            and .drainUntil == null)
+        '
+    }
+    wait_for 'the ReplicaSet quota denial' quota_failed_create
+    wait_for 'the last acknowledged weight under quota pressure' quota_held >"$evidence/quota-held.json"
+    model_available
+    sleep 5 # Hold through at least two Gateway reconciliations.
+    quota_held >/dev/null
+    model_available
+    "${fixture[@]}" patch resourcequota/handoff --type=merge -p '{"spec":{"hard":{"pods":"5"}}}'
+    restart_stage=PromoteToPrimary
+  fi
 
   handoff_draining() {
     "${fixture[@]}" get "modeldeployment/$model" -o json |
-      jq -e '.status.canary.gateway
-        | select(.stage == "PromoteToCandidate" and .routeReady and .drainUntil != null)' \
+      jq -e --arg stage "$restart_stage" '.status.canary.gateway
+        | select(.stage == $stage and .routeReady and .drainUntil != null)' \
         >"$evidence/promotion-before-restart.json"
   }
-  wait_for 'the first acknowledged promotion handoff' handoff_draining
+  wait_for "the acknowledged $restart_stage handoff" handoff_draining
   manager=("${kube[@]}" -n llmcp-system)
   manager_identity() {
     "${manager[@]}" get pods -l control-plane=controller-manager -o json |
@@ -298,6 +394,38 @@ if [[ "$mode" == "--promotion" ]]; then
   jq -se 'length >= 10 and all(.[]; .desired <= 5 and .pods <= 5)
     and (map(.desired) | max) == 5 and (map(.pods) | max) == 5' "$evidence/promotion-capacity.jsonl" >/dev/null
   sample_protocol 0 2 --http2 64 promotion-complete
+  if [[ "$mode" == "--failure-paths" ]]; then
+    jq -n \
+      --arg context "$context" \
+      --arg namespace "$namespace" \
+      --arg gatewayNamespace "$gateway_namespace" \
+      --arg stable "$stable_revision" \
+      --arg promoted "$promoted_revision" \
+      --argjson healthProbes "$(wc -l <"$evidence/promotion-requests.txt" | tr -d '[:space:]')" \
+      --slurpfile denied "$evidence/listener-denied.json" \
+      --slurpfile admitted "$evidence/listener-admitted.json" \
+      --slurpfile quota "$evidence/quota-rejection.json" \
+      --slurpfile hold "$evidence/quota-held.json" \
+      --slurpfile handoff "$evidence/promotion-before-restart.json" \
+      --slurpfile previous "$evidence/manager-before.json" \
+      --slurpfile replacement "$evidence/manager-after.json" \
+      --slurpfile capacity "$evidence/promotion-capacity.jsonl" \
+      --slurpfile result "$evidence/promotion-complete.json" \
+      --slurpfile traffic "$evidence/traffic.jsonl" '
+        {context:$context, namespace:$namespace, gatewayNamespace:$gatewayNamespace,
+         listener:{denied:($denied[0].conditions[] | select(.type == "Accepted") | .reason),
+           admitted:($admitted[0].conditions[] | select(.type == "Accepted") | .status)},
+         quota:{configuredBefore:4, configuredAfter:5, rejected:$quota[0],
+           stage:$hold[0].stage, weight:$hold[0].weight,
+           primaryReady:$hold[0].primaryReadyReplicas},
+         restart:{stage:$handoff[0].stage, weight:$handoff[0].weight,
+           before:$previous[0], after:$replacement[0]},
+         promotion:{stableRevision:$stable, promotedRevision:$promoted,
+           phase:$result[0].status.phase, primaryReady:$result[0].status.canary.gateway.primaryReadyReplicas,
+           healthProbes:$healthProbes, peakPods:($capacity | map(.pods) | max), finalTraffic:$traffic[0]}}
+      ' >"$evidence/failure-paths-summary.json"
+    printf 'PASS cross-namespace listener policy, safe hold under quota, and restart during PromoteToPrimary\n'
+  fi
   printf 'PASS promotion through a controller restart with at most five Pods and uninterrupted model listing\n'
   exit 0
 fi
